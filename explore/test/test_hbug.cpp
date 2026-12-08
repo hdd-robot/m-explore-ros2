@@ -189,3 +189,27 @@ TEST(HBugClearance, DecisionAvoidsTheSlot)
   ASSERT_EQ(d0.status, hbug::Status::MOVE);
   EXPECT_EQ(rc(d0.target), std::make_pair(12, 28));
 }
+
+TEST(HBugDeadRadius, ADeadTargetKillsItsNeighboursOnlyWithARadius)
+{
+  const Map m = cross();
+  for (int radius : {0, 3}) {
+    hbug::Params p;
+    p.heading_deg = 0.0;   // east: the end of the corridor first
+    p.side_angle_deg = 45.0;
+    p.dead_radius_cells = radius;
+    hbug::HBug hb(p);
+    const auto d = hb.decide(m.grid(), idx(10, 5));
+    ASSERT_EQ(d.status, hbug::Status::MOVE);
+    ASSERT_EQ(rc(d.target).second, 25);  // a cell of the end of the corridor
+    hb.markDead(d.target);
+    const auto next = hb.decide(m.grid(), idx(10, 5));
+    ASSERT_EQ(next.status, hbug::Status::MOVE);
+    if (radius == 0) {
+      EXPECT_EQ(rc(next.target).second, 25) << "without a radius, the next cell of the same end";
+    } else {
+      EXPECT_EQ(rc(next.target).first, 2) << "with a radius, the side branch";
+      EXPECT_EQ(hb.deadZones().size(), 1u);
+    }
+  }
+}

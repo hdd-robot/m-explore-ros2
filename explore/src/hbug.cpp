@@ -71,11 +71,15 @@ void HBug::reset()
   open_.clear();
   incons_.clear();
   dead_.clear();
+  dead_zones_.clear();
 }
 
 void HBug::markDead(unsigned cell)
 {
   dead_.insert(cell);
+  if (params_.dead_radius_cells > 0) {
+    dead_zones_.insert(cell);
+  }
   open_.erase(cell);
   incons_.erase(cell);
 }
@@ -95,6 +99,7 @@ void HBug::remap(const std::function<bool(unsigned, unsigned&)>& f)
   move(open_);
   move(incons_);
   move(dead_);
+  move(dead_zones_);
   if (started_) {
     unsigned n;
     if (f(start_, n)) {
@@ -285,6 +290,22 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
   frontierCells(grid, dist_, params_.min_frontier_cells, front_);
   for (const unsigned c : dead_) {
     front_.erase(c);
+  }
+  if (!dead_zones_.empty()) {
+    const int w = grid.width;
+    const long r2 = static_cast<long>(params_.dead_radius_cells) * params_.dead_radius_cells;
+    for (auto it = front_.begin(); it != front_.end();) {
+      const int x = it->first % w, y = it->first / w;
+      bool dead = false;
+      for (const unsigned z : dead_zones_) {
+        const long dx = x - static_cast<int>(z % w), dy = y - static_cast<int>(z / w);
+        if (dx * dx + dy * dy < r2) {
+          dead = true;
+          break;
+        }
+      }
+      it = dead ? front_.erase(it) : std::next(it);
+    }
   }
   // seen cells leave the lists; new frontier cells enter OPEN
   for (auto it = incons_.begin(); it != incons_.end();) {

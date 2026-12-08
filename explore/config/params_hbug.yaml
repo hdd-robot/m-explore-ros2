@@ -13,6 +13,8 @@
 # hbug_clearance: metres; > 0, a free cell closer than this to an obstacle is
 #   not passable (about the robot radius plus a margin), so that frontiers in
 #   gaps narrower than the robot are not targets; 0: the robot is a point
+# hbug_dead_radius: metres; > 0, a target the robot could not reach or see
+#   kills the frontier cells around it too (as explore_lite's blacklist)
 # min_frontier_size is shared with explore_lite; potential_scale, gain_scale,
 # orientation_scale and blacklist_reached are not used by hbug.
 /**:
@@ -33,3 +35,4 @@
     hbug_cone: 0.0
     hbug_inconsistency: true
     hbug_clearance: 0.0
+    hbug_dead_radius: 0.0
