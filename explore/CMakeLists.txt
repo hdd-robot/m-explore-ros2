@@ -125,6 +125,16 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_explore test/test_explore.cpp)
 
+  # C interfaces for the comparison with the Python prototype of the paper
+  add_library(explore_capi SHARED test/explore_lite_capi.cpp test/hbug_capi.cpp
+    src/frontier_search.cpp src/hbug.cpp)
+  target_include_directories(explore_capi PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  target_link_libraries(explore_capi
+    nav2_costmap_2d::nav2_costmap_2d_core
+    rclcpp::rclcpp
+  )
+
   ament_add_gtest(test_frontier_search test/test_frontier_search.cpp src/frontier_search.cpp)
   target_include_directories(test_frontier_search PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

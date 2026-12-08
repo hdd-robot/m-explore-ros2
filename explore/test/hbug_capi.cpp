@@ -1,5 +1,6 @@
 // C interface of the HBug core, without ROS, for the comparison with the
-// Python prototype of the paper (loaded with ctypes):
+// Python prototype of the paper (loaded with ctypes).
+// Built by CMake as libexplore_capi (BUILD_TESTING), or alone:
 //   g++ -std=c++17 -O2 -shared -fPIC -I include test/hbug_capi.cpp src/hbug.cpp -o libhbug.so
 #include <explore/hbug.h>
 
