@@ -213,3 +213,26 @@ TEST(HBugDeadRadius, ADeadTargetKillsItsNeighboursOnlyWithARadius)
     }
   }
 }
+
+TEST(HBugPullback, TheGoalGoesBackAlongThePath)
+{
+  const Map m = cross();
+  for (double pullback : {0.0, 4.0, 100.0}) {
+    hbug::Params p;
+    p.heading_deg = 0.0;  // east: the end of the corridor
+    p.side_angle_deg = 45.0;
+    p.goal_pullback_cells = pullback;
+    hbug::HBug hb(p);
+    const auto d = hb.decide(m.grid(), idx(10, 5));
+    ASSERT_EQ(d.status, hbug::Status::MOVE);
+    EXPECT_EQ(rc(d.target), std::make_pair(10, 25));  // the target does not change
+    EXPECT_EQ(rc(d.approach), std::make_pair(10, 24));
+    if (pullback == 0.0) {
+      EXPECT_EQ(d.goal, d.approach);
+    } else if (pullback == 4.0) {
+      EXPECT_EQ(rc(d.goal), std::make_pair(10, 20));
+    } else {
+      EXPECT_EQ(rc(d.goal), std::make_pair(10, 5));  // not beyond the robot
+    }
+  }
+}
