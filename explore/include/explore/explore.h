@@ -139,6 +139,8 @@ private:
   // parameters
   double planner_frequency_;
   double potential_scale_, orientation_scale_, gain_scale_;
+  std::string orientation_reference_;  // "robot" or "heading"
+  double orientation_heading_;         // degrees, map frame
   double progress_timeout_;
   bool visualize_;
   bool return_to_init_;

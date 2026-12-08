@@ -124,6 +124,14 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_explore test/test_explore.cpp)
 
+  ament_add_gtest(test_frontier_search test/test_frontier_search.cpp src/frontier_search.cpp)
+  target_include_directories(test_frontier_search PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+  target_link_libraries(test_frontier_search
+    nav2_costmap_2d::nav2_costmap_2d_core
+    rclcpp::rclcpp
+  )
+
   target_link_libraries(test_explore
     ${geometry_msgs_TARGETS}
   )

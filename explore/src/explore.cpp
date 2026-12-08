@@ -67,6 +67,8 @@ Explore::Explore()
   this->declare_parameter<bool>("visualize", false);
   this->declare_parameter<float>("potential_scale", 1e-3);
   this->declare_parameter<float>("orientation_scale", 0.0);
+  this->declare_parameter<std::string>("orientation_reference", "robot");
+  this->declare_parameter<double>("orientation_heading", 0.0);
   this->declare_parameter<float>("gain_scale", 1.0);
   this->declare_parameter<float>("min_frontier_size", 0.5);
   this->declare_parameter<bool>("return_to_init", false);
@@ -76,6 +78,13 @@ Explore::Explore()
   this->get_parameter("visualize", visualize_);
   this->get_parameter("potential_scale", potential_scale_);
   this->get_parameter("orientation_scale", orientation_scale_);
+  this->get_parameter("orientation_reference", orientation_reference_);
+  this->get_parameter("orientation_heading", orientation_heading_);
+  if (orientation_reference_ != "robot" && orientation_reference_ != "heading") {
+    RCLCPP_ERROR(logger_, "Unknown orientation_reference '%s', using 'robot'",
+                 orientation_reference_.c_str());
+    orientation_reference_ = "robot";
+  }
   this->get_parameter("gain_scale", gain_scale_);
   this->get_parameter("min_frontier_size", min_frontier_size);
   this->get_parameter("return_to_init", return_to_init_);
@@ -231,6 +240,17 @@ void Explore::makePlan()
   // find frontiers
   auto pose = costmap_client_.getRobotPose();
   // get frontiers sorted according to cost
+  if (orientation_scale_ > 0.0) {
+    // reference direction: the robot's heading, or a fixed heading in the
+    // map frame (degrees, counterclockwise from +x)
+    double yaw = orientation_heading_ * M_PI / 180.0;
+    if (orientation_reference_ == "robot") {
+      const auto& q = pose.orientation;
+      yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y),
+                       1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    }
+    search_.setOrientation(orientation_scale_, std::cos(yaw), std::sin(yaw));
+  }
   auto frontiers = search_.searchFrom(pose.position);
   RCLCPP_DEBUG(logger_, "found %lu frontiers", frontiers.size());
   for (size_t i = 0; i < frontiers.size(); ++i) {
