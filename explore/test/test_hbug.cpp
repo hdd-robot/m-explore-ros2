@@ -236,3 +236,54 @@ TEST(HBugPullback, TheGoalGoesBackAlongThePath)
     }
   }
 }
+
+namespace
+{
+// A room (rows 3-17, cols 2-20); in its east wall, a pocket of two unknown
+// cells (rows 10-11, col 21); a door (rows 5-7, cols 21-22) to a large
+// unknown region (rows 3-17, cols 23-29)
+Map pocketAndRoom()
+{
+  Map m;
+  m.rect(3, 18, 2, 21, FREE);
+  m.rect(10, 12, 21, 22, UNK);   // the pocket
+  m.rect(5, 8, 21, 23, FREE);    // the door
+  m.rect(3, 18, 23, 30, UNK);    // the unknown room behind it
+  return m;
+}
+}  // namespace
+
+TEST(HBugMinUnknown, APocketInAWallIsNotAFrontier)
+{
+  const Map m = pocketAndRoom();
+  std::vector<double> dist;
+  hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, dist);
+  for (int min_unknown : {0, 10}) {
+    std::unordered_map<unsigned, hbug::HBug::FrontierCell> front;
+    hbug::HBug::frontierCells(m.grid(), dist, 1, front, min_unknown);
+    std::set<std::pair<int, int>> cells;
+    for (const auto& kv : front) cells.insert(rc(kv.first));
+    EXPECT_TRUE(cells.count({6, 23})) << "the door stays a frontier";
+    if (min_unknown == 0) {
+      EXPECT_TRUE(cells.count({10, 21}));
+    } else {
+      EXPECT_FALSE(cells.count({10, 21}));
+      EXPECT_FALSE(cells.count({11, 21}));
+    }
+  }
+}
+
+TEST(HBugMinUnknown, TheRegionIsMeasuredOnceForAllItsCells)
+{
+  // every cell of the large region is a frontier cell or behind one: all the
+  // door cells must be kept, whatever the order the region is reached in
+  const Map m = pocketAndRoom();
+  std::vector<double> dist;
+  hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, dist);
+  std::unordered_map<unsigned, hbug::HBug::FrontierCell> front;
+  hbug::HBug::frontierCells(m.grid(), dist, 1, front, 50);
+  std::set<std::pair<int, int>> cells;
+  for (const auto& kv : front) cells.insert(rc(kv.first));
+  for (int r = 5; r < 8; ++r) EXPECT_TRUE(cells.count({r, 23}));
+  EXPECT_FALSE(cells.count({10, 21}));
+}

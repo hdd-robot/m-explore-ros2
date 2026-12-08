@@ -93,6 +93,11 @@ struct Params {
   // from the robot: a known, clear place from which the sensor sees the
   // frontier. 0: the goal is the approach cell, as in the Python prototype.
   double goal_pullback_cells = 0.0;
+  // > 0: a frontier cell counts only if the unknown region it belongs to
+  // (8-connected unknown cells) has at least this many cells. Pockets inside
+  // thick walls, holes between lidar rays and hidden corners are small
+  // unknown regions: they are not frontiers. 0: every unknown region counts.
+  int min_unknown_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -152,10 +157,12 @@ public:
     double g;
   };
   /** Frontier cells reachable in ``dist``, groups smaller than min_cells
-   *  dropped. */
+   *  dropped, and cells of unknown regions smaller than min_unknown_cells
+   *  dropped (0: none). */
   static void frontierCells(const Grid& grid, const std::vector<double>& dist,
                             int min_cells,
-                            std::unordered_map<unsigned, FrontierCell>& out);
+                            std::unordered_map<unsigned, FrontierCell>& out,
+                            int min_unknown_cells = 0);
 
 private:
   double h(const Grid& grid, unsigned cell) const;

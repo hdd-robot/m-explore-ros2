@@ -249,7 +249,7 @@ unsigned HBug::pullBack(const Grid& grid, const std::vector<double>& dist, unsig
 }
 
 void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int min_cells,
-                         std::unordered_map<unsigned, FrontierCell>& out)
+                         std::unordered_map<unsigned, FrontierCell>& out, int min_unknown_cells)
 {
   const int w = grid.width, hgt = grid.height;
   const size_t n = static_cast<size_t>(w) * hgt;
@@ -273,6 +273,56 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
     }
   }
   std::vector<unsigned> group, stack;
+  if (min_unknown_cells > 0) {
+    // size of the unknown region (8-connected) of each frontier cell, searched
+    // only up to min_unknown_cells: 0 not visited, 1 small region, 2 large
+    std::vector<uint8_t> region(n, 0);
+    std::vector<unsigned> seen;
+    for (unsigned i = 0; i < n; ++i) {
+      if (mark[i] != 1 || region[i] != 0) {
+        continue;
+      }
+      seen.assign(1, i);
+      stack.assign(1, i);
+      region[i] = 3;  // in the current search
+      bool large = false;
+      while (!stack.empty() && !large) {
+        const unsigned c = stack.back();
+        stack.pop_back();
+        const int x = c % w, y = c / w;
+        for (int dy = -1; dy <= 1 && !large; ++dy) {
+          for (int dx = -1; dx <= 1 && !large; ++dx) {
+            const int nx = x + dx, ny = y + dy;
+            if (!(dx || dy) || nx < 0 || ny < 0 || nx >= w || ny >= hgt) {
+              continue;
+            }
+            const unsigned m = ny * w + nx;
+            if (grid.cost[m] != UNKNOWN || region[m] == 3 || region[m] == 1) {
+              continue;
+            }
+            if (region[m] == 2) {
+              large = true;  // joins a region already known to be large
+              break;
+            }
+            region[m] = 3;
+            seen.push_back(m);
+            stack.push_back(m);
+            if (static_cast<int>(seen.size()) >= min_unknown_cells) {
+              large = true;
+            }
+          }
+        }
+      }
+      for (const unsigned c : seen) {
+        region[c] = large ? 2 : 1;
+      }
+    }
+    for (unsigned i = 0; i < n; ++i) {
+      if (mark[i] == 1 && region[i] == 1) {
+        mark[i] = 0;  // a small unknown region: not a frontier
+      }
+    }
+  }
   for (unsigned i = 0; i < n; ++i) {
     if (mark[i] != 1) {
       continue;
@@ -322,7 +372,7 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
     start_ = robot;
   }
   distanceMap(grid, robot, params_.free_below, dist_, params_.clearance_cells);
-  frontierCells(grid, dist_, params_.min_frontier_cells, front_);
+  frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells);
   for (const unsigned c : dead_) {
     front_.erase(c);
   }
