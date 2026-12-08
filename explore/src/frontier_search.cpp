@@ -2,6 +2,7 @@
 #include <explore/frontier_search.h>
 
 #include <geometry_msgs/msg/point.hpp>
+#include <cmath>
 #include <mutex>
 
 #include "nav2_costmap_2d/cost_values.hpp"
@@ -27,6 +28,7 @@ std::vector<Frontier>
 FrontierSearch::searchFrom(geometry_msgs::msg::Point position)
 {
   std::vector<Frontier> frontier_list;
+  position_ = position;
 
   // Sanity check that robot is inside costmap bounds before searching
   unsigned int mx, my;
@@ -189,10 +191,25 @@ bool FrontierSearch::isNewFrontierCell(unsigned int idx,
   return false;
 }
 
+void FrontierSearch::setOrientation(double scale, double dir_x, double dir_y)
+{
+  orientation_scale_ = scale;
+  dir_x_ = dir_x;
+  dir_y_ = dir_y;
+}
+
 double FrontierSearch::frontierCost(const Frontier& frontier)
 {
-  return (potential_scale_ * frontier.min_distance *
-          costmap_->getResolution()) -
-         (gain_scale_ * frontier.size * costmap_->getResolution());
+  double cost = (potential_scale_ * frontier.min_distance *
+                 costmap_->getResolution()) -
+                (gain_scale_ * frontier.size * costmap_->getResolution());
+  if (orientation_scale_ > 0.0) {
+    const double vx = frontier.centroid.x - position_.x;
+    const double vy = frontier.centroid.y - position_.y;
+    const double norm = std::hypot(vx, vy) * std::hypot(dir_x_, dir_y_);
+    const double cos = norm > 0.0 ? (vx * dir_x_ + vy * dir_y_) / norm : 1.0;
+    cost += orientation_scale_ * (1.0 - cos);
+  }
+  return cost;
 }
 }  // namespace frontier_exploration

@@ -8,7 +8,14 @@
     planner_frequency: 0.15
     progress_timeout: 30.0
     potential_scale: 3.0
+    # orientation_scale > 0 adds orientation_scale * (1 - cos(alpha)) to the
+    # cost of a frontier, alpha the angle between a reference direction and
+    # the direction from the robot to the frontier: the robot's heading
+    # (orientation_reference: robot) or a fixed heading in the map frame
+    # (orientation_reference: heading, orientation_heading in degrees)
     orientation_scale: 0.0
+    orientation_reference: robot
+    orientation_heading: 0.0
     gain_scale: 1.0
     transform_tolerance: 0.3
     min_frontier_size: 0.75

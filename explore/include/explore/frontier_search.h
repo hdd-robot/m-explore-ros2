@@ -42,6 +42,17 @@ public:
    */
   std::vector<Frontier> searchFrom(geometry_msgs::msg::Point position);
 
+  /**
+   * @brief Weight of the frontier orientation in the cost
+   * @details with scale > 0, the cost of a frontier gets
+   * scale * (1 - cos(alpha)), alpha the angle between (dir_x, dir_y) and the
+   * direction from the search position to the frontier centroid: 0 for a
+   * frontier straight ahead, scale on the side, 2 * scale behind.
+   * @param scale orientation_scale, 0 disables the term
+   * @param dir_x, dir_y reference direction in the costmap frame
+   */
+  void setOrientation(double scale, double dir_x, double dir_y);
+
 protected:
   /**
    * @brief Starting from an initial cell, build a frontier from valid adjacent
@@ -68,7 +79,8 @@ protected:
 
   /**
    * @brief computes frontier cost
-   * @details cost function is defined by potential_scale and gain_scale
+   * @details cost function is defined by potential_scale, gain_scale and
+   * orientation_scale (see setOrientation)
    *
    * @param frontier frontier for which compute the cost
    * @return cost of the frontier
@@ -80,6 +92,9 @@ private:
   unsigned char* map_;
   unsigned int size_x_, size_y_;
   double potential_scale_, gain_scale_;
+  double orientation_scale_ = 0.0;
+  double dir_x_ = 1.0, dir_y_ = 0.0;
+  geometry_msgs::msg::Point position_;
   double min_frontier_size_;
   rclcpp::Logger logger_;
 };
