@@ -83,6 +83,11 @@ struct Params {
   // around the robot stay passable, so that it can leave a wall. 0: the
   // robot is a point, as in the Python prototype.
   int clearance_cells = 0;
+  // > 0: a dead target (markDead) also kills, from then on, every frontier
+  // cell closer than this (cells), as explore_lite's blacklist does; 0: only
+  // the target cell, as in the Python prototype. On a fine map, one dead cell
+  // is one cell of a long frontier: the next one is tried, and fails again.
+  int dead_radius_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -108,7 +113,8 @@ public:
   Decision decide(const Grid& grid, unsigned robot);
 
   /** A frontier cell the robot reached without seeing it, or could not
-   *  reach: ignored from now on. */
+   *  reach: ignored from now on, with the frontier cells around it if
+   *  dead_radius_cells > 0. */
   void markDead(unsigned cell);
 
   /** The map has been resized or moved (SLAM): ``f(old, new)`` gives the new
@@ -118,6 +124,7 @@ public:
   const std::unordered_set<unsigned>& open() const { return open_; }
   const std::unordered_set<unsigned>& incons() const { return incons_; }
   const std::unordered_set<unsigned>& dead() const { return dead_; }
+  const std::unordered_set<unsigned>& deadZones() const { return dead_zones_; }
   const Params& params() const { return params_; }
   bool started() const { return started_; }
   unsigned start() const { return start_; }
@@ -147,6 +154,7 @@ private:
   unsigned start_ = 0;
   double dir_x_ = 1.0, dir_y_ = 0.0;
   std::unordered_set<unsigned> open_, incons_, dead_;
+  std::unordered_set<unsigned> dead_zones_;  // centres, if dead_radius_cells > 0
   // buffers kept between decisions to avoid reallocating
   std::vector<double> dist_;
   std::unordered_map<unsigned, FrontierCell> front_;
