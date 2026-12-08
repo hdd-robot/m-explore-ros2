@@ -8,7 +8,7 @@ endif()
 
 # Default to C++14
 if(NOT CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 14)
+  set(CMAKE_CXX_STANDARD 17)
 endif()
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -81,6 +81,7 @@ add_executable(explore
   src/costmap_client.cpp
   src/explore.cpp
   src/frontier_search.cpp
+  src/hbug.cpp
 )
 
 target_include_directories(explore PUBLIC
@@ -131,6 +132,7 @@ if(BUILD_TESTING)
     nav2_costmap_2d::nav2_costmap_2d_core
     rclcpp::rclcpp
   )
+  ament_add_gtest(test_hbug test/test_hbug.cpp src/hbug.cpp)
 
   target_link_libraries(test_explore
     ${geometry_msgs_TARGETS}

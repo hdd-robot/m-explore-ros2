@@ -40,6 +40,16 @@
 
 #include <thread>
 
+#include "nav2_costmap_2d/cost_values.hpp"
+
+namespace frontier_exploration
+{
+// defined in costmap_tools.h, which defines its functions without inline and
+// can therefore be included in one translation unit only (frontier_search.cpp)
+bool nearestCell(unsigned int& result, unsigned int start, unsigned char val,
+                 const nav2_costmap_2d::Costmap2D& costmap);
+}  // namespace frontier_exploration
+
 inline static bool same_point(const geometry_msgs::msg::Point& one,
                               const geometry_msgs::msg::Point& two)
 {
@@ -73,6 +83,12 @@ Explore::Explore()
   this->declare_parameter<float>("min_frontier_size", 0.5);
   this->declare_parameter<bool>("return_to_init", false);
   this->declare_parameter<bool>("blacklist_reached", false);
+  this->declare_parameter<std::string>("strategy", "explore_lite");
+  this->declare_parameter<std::string>("hbug_task", "heading");
+  this->declare_parameter<double>("hbug_heading", 0.0);
+  this->declare_parameter<double>("hbug_side_angle", 90.0);
+  this->declare_parameter<double>("hbug_cone", 0.0);
+  this->declare_parameter<bool>("hbug_inconsistency", true);
 
   this->get_parameter("planner_frequency", planner_frequency_);
   this->get_parameter("progress_timeout", timeout);
@@ -91,6 +107,31 @@ Explore::Explore()
   this->get_parameter("return_to_init", return_to_init_);
   this->get_parameter("blacklist_reached", blacklist_reached_);
   this->get_parameter("robot_base_frame", robot_base_frame_);
+  this->get_parameter("strategy", strategy_);
+  if (strategy_ == "hbug") {
+    hbug::Params hp;
+    std::string task;
+    this->get_parameter("hbug_task", task);
+    hp.heading_task = task != "full";
+    this->get_parameter("hbug_heading", hp.heading_deg);
+    this->get_parameter("hbug_side_angle", hp.side_angle_deg);
+    this->get_parameter("hbug_cone", hp.cone_deg);
+    this->get_parameter("hbug_inconsistency", hp.inconsistency);
+    const double res = costmap_client_.getCostmap()->getResolution();
+    hp.min_frontier_cells =
+        std::max(1, static_cast<int>(std::ceil(min_frontier_size / res - 1e-9)));
+    hbug_ = std::make_unique<hbug::HBug>(hp);
+    RCLCPP_INFO(logger_,
+                "Strategy hbug: task %s, heading %.1f deg (map frame), side angle "
+                "%.1f deg, cone %.1f deg, inconsistency %s, min frontier %d cells",
+                hp.heading_task ? "heading" : "full", hp.heading_deg,
+                hp.side_angle_deg, hp.cone_deg, hp.inconsistency ? "on" : "off",
+                hp.min_frontier_cells);
+  } else if (strategy_ != "explore_lite") {
+    RCLCPP_ERROR(logger_, "Unknown strategy '%s', using explore_lite",
+                 strategy_.c_str());
+    strategy_ = "explore_lite";
+  }
 
   progress_timeout_ = timeout;
   move_base_client_ =
@@ -239,6 +280,10 @@ void Explore::visualizeFrontiers(
 
 void Explore::makePlan()
 {
+  if (strategy_ == "hbug") {
+    makePlanHBug();
+    return;
+  }
   // find frontiers
   auto pose = costmap_client_.getRobotPose();
   // get frontiers sorted according to cost
@@ -352,6 +397,219 @@ void Explore::makePlan()
   move_base_client_->async_send_goal(goal, send_goal_options);
 }
 
+bool Explore::hbugTargetCell(unsigned& cell)
+{
+  nav2_costmap_2d::Costmap2D* cm = costmap_client_.getCostmap();
+  unsigned mx, my;
+  if (!cm->worldToMap(hbug_target_.x, hbug_target_.y, mx, my)) {
+    return false;
+  }
+  cell = cm->getIndex(mx, my);
+  return true;
+}
+
+void Explore::remapHBug(const nav2_costmap_2d::Costmap2D& costmap)
+{
+  const unsigned sx = costmap.getSizeInCellsX(), sy = costmap.getSizeInCellsY();
+  const double ox = costmap.getOriginX(), oy = costmap.getOriginY();
+  if (sx == hbug_size_x_ && sy == hbug_size_y_ && ox == hbug_origin_x_ &&
+      oy == hbug_origin_y_) {
+    return;
+  }
+  if (hbug_size_x_ > 0) {
+    const unsigned old_sx = hbug_size_x_;
+    const double old_ox = hbug_origin_x_, old_oy = hbug_origin_y_;
+    const double res = costmap.getResolution();
+    hbug_->remap([&](unsigned old, unsigned& out) {
+      const double wx = old_ox + (old % old_sx + 0.5) * res;
+      const double wy = old_oy + (old / old_sx + 0.5) * res;
+      unsigned mx, my;
+      if (!costmap.worldToMap(wx, wy, mx, my)) {
+        return false;
+      }
+      out = costmap.getIndex(mx, my);
+      return true;
+    });
+    RCLCPP_DEBUG(logger_, "HBug: map resized to %u x %u, lists remapped", sx, sy);
+  }
+  hbug_size_x_ = sx;
+  hbug_size_y_ = sy;
+  hbug_origin_x_ = ox;
+  hbug_origin_y_ = oy;
+}
+
+void Explore::makePlanHBug()
+{
+  auto pose = costmap_client_.getRobotPose();
+  nav2_costmap_2d::Costmap2D* cm = costmap_client_.getCostmap();
+  hbug::Decision d;
+  double ms = 0.0;
+  {
+    std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(cm->getMutex()));
+    unsigned mx, my;
+    if (!cm->worldToMap(pose.position.x, pose.position.y, mx, my)) {
+      RCLCPP_ERROR(logger_, "HBug: robot out of the map, cannot decide");
+      return;
+    }
+    remapHBug(*cm);
+    // decide from the nearest free cell, as the frontier search does
+    unsigned robot = cm->getIndex(mx, my);
+    unsigned clear;
+    if (cm->getCharMap()[robot] != nav2_costmap_2d::FREE_SPACE &&
+        frontier_exploration::nearestCell(clear, robot, nav2_costmap_2d::FREE_SPACE, *cm)) {
+      robot = clear;
+    }
+    const hbug::Grid grid{static_cast<int>(cm->getSizeInCellsX()),
+                          static_cast<int>(cm->getSizeInCellsY()), cm->getCharMap()};
+    const auto t0 = std::chrono::steady_clock::now();
+    d = hbug_->decide(grid, robot);
+    ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (visualize_) {
+      visualizeHBug(*cm, d.status == hbug::Status::MOVE ? d.target : robot);
+    }
+    if (d.status == hbug::Status::MOVE) {
+      unsigned x, y;
+      cm->indexToCells(d.target, x, y);
+      cm->mapToWorld(x, y, hbug_target_.x, hbug_target_.y);
+      cm->indexToCells(d.approach, x, y);
+      cm->mapToWorld(x, y, hbug_goal_.x, hbug_goal_.y);
+    }
+  }
+  RCLCPP_INFO(logger_, "HBug decision: %.1f ms, OPEN %zu, INCONS %zu, dead %zu%s", ms,
+              hbug_->open().size(), hbug_->incons().size(), hbug_->dead().size(),
+              d.from_incons ? ", target from INCONS" : "");
+
+  if (d.status == hbug::Status::DONE) {
+    RCLCPP_WARN(logger_, "HBug: OPEN and INCONS empty, stopping.");
+    auto status_msg = explore_lite_msgs::msg::ExploreStatus();
+    status_msg.status = explore_lite_msgs::msg::ExploreStatus::EXPLORATION_COMPLETE;
+    status_pub_->publish(status_msg);
+    stop(true);
+    return;
+  }
+  hbug_has_target_ = true;
+
+  // time out if we are not making any progress (as explore_lite)
+  const bool same_goal = same_point(prev_goal_, hbug_goal_);
+  prev_goal_ = hbug_goal_;
+  if (!same_goal || prev_distance_ > d.g) {
+    last_progress_ = this->now();
+    prev_distance_ = d.g;
+  }
+  if (goal_active_ && (this->now() - last_progress_ > tf2::durationFromSec(progress_timeout_)) &&
+      !resuming_) {
+    unsigned cell;
+    if (hbugTargetCell(cell)) {
+      RCLCPP_INFO(logger_, "HBug: no progress, target marked dead");
+      hbug_->markDead(cell);
+    }
+    last_progress_ = this->now();
+    makePlanHBug();
+    return;
+  }
+  if (resuming_) {
+    resuming_ = false;
+  }
+  if (same_goal && goal_active_) {
+    return;
+  }
+
+  // the free neighbour of the target, facing the target
+  auto goal = nav2_msgs::action::NavigateToPose::Goal();
+  goal.pose.pose.position = hbug_goal_;
+  const double yaw = std::atan2(hbug_target_.y - hbug_goal_.y, hbug_target_.x - hbug_goal_.x);
+  goal.pose.pose.orientation.z = std::sin(yaw / 2.0);
+  goal.pose.pose.orientation.w = std::cos(yaw / 2.0);
+  goal.pose.header.frame_id = costmap_client_.getGlobalFrameID();
+  goal.pose.header.stamp = this->now();
+
+  goal_active_ = true;
+  auto send_goal_options =
+      rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SendGoalOptions();
+  send_goal_options.goal_response_callback =
+      [this](const NavigationGoalHandle::SharedPtr& goal_handle) {
+        if (!goal_handle) {
+          RCLCPP_ERROR(logger_, "Goal was REJECTED by the action server");
+          goal_active_ = false;
+        } else {
+          active_goal_id_ = goal_handle->get_goal_id();
+        }
+      };
+  const geometry_msgs::msg::Point target = hbug_goal_;
+  send_goal_options.result_callback =
+      [this, target](const NavigationGoalHandle::WrappedResult& result) {
+        reachedGoal(result, target);
+      };
+  move_base_client_->async_send_goal(goal, send_goal_options);
+}
+
+void Explore::visualizeHBug(const nav2_costmap_2d::Costmap2D& costmap, unsigned target)
+{
+  visualization_msgs::msg::MarkerArray markers_msg;
+  visualization_msgs::msg::Marker m;
+  m.header.frame_id = costmap_client_.getGlobalFrameID();
+  m.header.stamp = this->now();
+  m.ns = "hbug";
+  m.frame_locked = true;
+  m.action = visualization_msgs::msg::Marker::ADD;
+  m.type = visualization_msgs::msg::Marker::POINTS;
+  m.pose.orientation.w = 1.0;
+  m.scale.x = m.scale.y = m.scale.z = 2.0 * costmap.getResolution();
+  auto points = [&costmap](const std::unordered_set<unsigned>& cells) {
+    std::vector<geometry_msgs::msg::Point> out;
+    out.reserve(cells.size());
+    for (const unsigned c : cells) {
+      unsigned x, y;
+      costmap.indexToCells(c, x, y);
+      geometry_msgs::msg::Point p;
+      costmap.mapToWorld(x, y, p.x, p.y);
+      out.push_back(p);
+    }
+    return out;
+  };
+  // OPEN blue, INCONS orange, dead red, target green, heading arrow
+  const std::tuple<const std::unordered_set<unsigned>*, float, float, float> lists[] = {
+      {&hbug_->open(), 0.1f, 0.3f, 1.0f},
+      {&hbug_->incons(), 1.0f, 0.6f, 0.0f},
+      {&hbug_->dead(), 1.0f, 0.0f, 0.0f}};
+  int id = 0;
+  for (const auto& [cells, r, g, b] : lists) {
+    m.id = id++;
+    m.points = points(*cells);
+    m.color = std_msgs::msg::ColorRGBA().set__r(r).set__g(g).set__b(b).set__a(0.9f);
+    markers_msg.markers.push_back(m);
+  }
+  m.id = id++;
+  m.type = visualization_msgs::msg::Marker::SPHERE;
+  m.points.clear();
+  unsigned x, y;
+  costmap.indexToCells(target, x, y);
+  costmap.mapToWorld(x, y, m.pose.position.x, m.pose.position.y);
+  m.scale.x = m.scale.y = m.scale.z = 0.3;
+  m.color = std_msgs::msg::ColorRGBA().set__g(1.0f).set__a(0.9f);
+  markers_msg.markers.push_back(m);
+  if (hbug_->params().heading_task && hbug_->started()) {
+    m.id = id++;
+    m.type = visualization_msgs::msg::Marker::ARROW;
+    const unsigned s = hbug_->start();
+    costmap.indexToCells(s, x, y);
+    geometry_msgs::msg::Point a, b;
+    costmap.mapToWorld(x, y, a.x, a.y);
+    const double h = hbug_->params().heading_deg * M_PI / 180.0;
+    b.x = a.x + 2.0 * std::cos(h);
+    b.y = a.y + 2.0 * std::sin(h);
+    m.pose = geometry_msgs::msg::Pose();
+    m.pose.orientation.w = 1.0;
+    m.points = {a, b};
+    m.scale.x = 0.1;
+    m.scale.y = 0.25;
+    m.scale.z = 0.3;
+    m.color = std_msgs::msg::ColorRGBA().set__g(0.8f).set__b(0.2f).set__a(0.9f);
+    markers_msg.markers.push_back(m);
+  }
+  marker_array_publisher_->publish(markers_msg);
+}
+
 void Explore::returnToInitialPose()
 {
   RCLCPP_INFO(logger_, "Returning to initial pose.");
@@ -403,6 +661,38 @@ void Explore::reachedGoal(const NavigationGoalHandle::WrappedResult& result,
   }
 
   goal_active_ = false;
+  if (strategy_ == "hbug") {
+    unsigned cell;
+    switch (result.code) {
+      case rclcpp_action::ResultCode::SUCCEEDED:
+        // next to the target: if it is still unknown, the sensor cannot see
+        // it (a corner hidden by the obstacle the robot touches): dead
+        if (hbug_has_target_ && hbugTargetCell(cell) &&
+            costmap_client_.getCostmap()->getCharMap()[cell] ==
+                nav2_costmap_2d::NO_INFORMATION) {
+          RCLCPP_INFO(logger_, "HBug: target reached but not seen, marked dead");
+          hbug_->markDead(cell);
+        }
+        last_progress_ = this->now();
+        prev_distance_ = 0;
+        break;
+      case rclcpp_action::ResultCode::ABORTED:
+        // Nav2 could not reach the target: dead, as explore_lite blacklists
+        if (hbug_has_target_ && hbugTargetCell(cell)) {
+          RCLCPP_INFO(logger_, "HBug: goal aborted, target marked dead");
+          hbug_->markDead(cell);
+        }
+        break;
+      case rclcpp_action::ResultCode::CANCELED:
+        return;
+      default:
+        RCLCPP_WARN(logger_, "Unknown result code from move base nav2");
+        break;
+    }
+    hbug_has_target_ = false;
+    makePlan();
+    return;
+  }
   switch (result.code) {
     case rclcpp_action::ResultCode::SUCCEEDED:
       RCLCPP_DEBUG(logger_, "Goal was successful");

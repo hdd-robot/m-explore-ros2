@@ -1,0 +1,31 @@
+# explore_lite with the hbug strategy (directed exploration), the settings of
+# params.yaml otherwise.
+#   ros2 launch explore_lite explore.launch.py  (with this file as params_file)
+#
+# hbug_task: heading (explore in the direction hbug_heading) or full (whole
+#   map, frontiers ranked by path length, side frontiers deferred)
+# hbug_heading: degrees in the map frame, counterclockwise from +x
+# hbug_side_angle: frontier cells at this angle or more from the chosen motion
+#   wait in INCONS until nothing is left ahead (90: whenever not ahead)
+# hbug_cone: > 0 also defers the frontier cells outside the cone of this
+#   half-angle around the heading, apex at the start (search in a cone)
+# hbug_inconsistency: false gives the greedy explorer by (progress, distance)
+# min_frontier_size is shared with explore_lite; potential_scale, gain_scale,
+# orientation_scale and blacklist_reached are not used by hbug.
+/**:
+  ros__parameters:
+    robot_base_frame: base_link
+    return_to_init: false
+    costmap_topic: map
+    costmap_updates_topic: map_updates
+    visualize: true
+    planner_frequency: 0.15
+    progress_timeout: 30.0
+    transform_tolerance: 0.3
+    min_frontier_size: 0.75
+    strategy: hbug
+    hbug_task: heading
+    hbug_heading: 0.0
+    hbug_side_angle: 90.0
+    hbug_cone: 0.0
+    hbug_inconsistency: true

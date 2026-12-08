@@ -40,11 +40,13 @@
 
 #include <explore/costmap_client.h>
 #include <explore/frontier_search.h>
+#include <explore/hbug.h>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <tf2_ros/transform_listener.hpp>
 
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <explore_lite_msgs/msg/explore_status.hpp>
 #include <geometry_msgs/msg/point.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -98,6 +100,18 @@ private:
 
   bool goalOnBlacklist(const geometry_msgs::msg::Point& goal);
 
+  /**
+   * @brief  strategy hbug: one decision of HBug, and the goal sent to Nav2
+   */
+  void makePlanHBug();
+  void visualizeHBug(const nav2_costmap_2d::Costmap2D& costmap, unsigned target);
+  /**
+   * @brief  the map was resized or moved by SLAM: move HBug's lists to the
+   * new cell indices
+   */
+  void remapHBug(const nav2_costmap_2d::Costmap2D& costmap);
+  bool hbugTargetCell(unsigned& cell);
+
   NavigationGoalHandle::SharedPtr navigation_goal_handle_;
   // void
   // goal_response_callback(std::shared_future<NavigationGoalHandle::SharedPtr>
@@ -147,6 +161,16 @@ private:
   bool return_to_init_;
   std::string robot_base_frame_;
   bool resuming_ = false;
+
+  // strategy: "explore_lite" (default) or "hbug"
+  std::string strategy_;
+  std::unique_ptr<hbug::HBug> hbug_;
+  bool hbug_has_target_ = false;
+  geometry_msgs::msg::Point hbug_target_;  // frontier cell aimed at (world)
+  geometry_msgs::msg::Point hbug_goal_;    // its free neighbour sent to Nav2
+  // geometry of the map at the last decision, to detect a resize by SLAM
+  unsigned hbug_size_x_ = 0, hbug_size_y_ = 0;
+  double hbug_origin_x_ = 0.0, hbug_origin_y_ = 0.0;
   bool goal_active_{false};
   rclcpp_action::GoalUUID active_goal_id_;
 };
