@@ -355,6 +355,7 @@ TEST(HBugGoalRange, TheGoalSeesTheTargetThroughKnownFreeCells)
   Map w = slotAndDoor();
   w.set(15, 22, UNK);  // unknown cell inside the east wall, not in sight
   EXPECT_FALSE(hbug::HBug::clearGoal(w.grid(), clear, 1, idx(15, 22), 12, goal));
+}
 
 namespace
 {
