@@ -1,0 +1,47 @@
+// C interface of the HBug core, without ROS, for the comparison with the
+// Python prototype of the paper (loaded with ctypes):
+//   g++ -std=c++17 -O2 -shared -fPIC -I include test/hbug_capi.cpp src/hbug.cpp -o libhbug.so
+#include <explore/hbug.h>
+
+extern "C" {
+
+void* hbug_new(int heading_task, double heading_deg, double side_angle_deg, double cone_deg,
+               int inconsistency, int min_frontier_cells)
+{
+  hbug::Params p;
+  p.heading_task = heading_task != 0;
+  p.heading_deg = heading_deg;
+  p.side_angle_deg = side_angle_deg;
+  p.cone_deg = cone_deg;
+  p.inconsistency = inconsistency != 0;
+  p.min_frontier_cells = min_frontier_cells;
+  return new hbug::HBug(p);
+}
+
+void hbug_free(void* h) { delete static_cast<hbug::HBug*>(h); }
+
+void hbug_mark_dead(void* h, unsigned cell) { static_cast<hbug::HBug*>(h)->markDead(cell); }
+
+// returns 1 (move) or 0 (done); out = {target, approach}
+int hbug_decide(void* h, const unsigned char* cost, int width, int height, unsigned robot,
+                unsigned* out)
+{
+  hbug::Grid g{width, height, cost};
+  const hbug::Decision d = static_cast<hbug::HBug*>(h)->decide(g, robot);
+  if (d.status == hbug::Status::DONE) {
+    return 0;
+  }
+  out[0] = d.target;
+  out[1] = d.approach;
+  return 1;
+}
+
+unsigned hbug_list_sizes(void* h, unsigned* out)
+{
+  auto* b = static_cast<hbug::HBug*>(h);
+  out[0] = b->open().size();
+  out[1] = b->incons().size();
+  out[2] = b->dead().size();
+  return 0;
+}
+}

@@ -1,0 +1,336 @@
+/*********************************************************************
+ *
+ * Software License Agreement (BSD License)
+ *
+ *  Copyright (c) 2026, Halim Djerroud.
+ *  All rights reserved.
+ *
+ *  Redistribution and use in source and binary forms, with or without
+ *  modification, are permitted provided that the following conditions
+ *  are met:
+ *
+ *   * Redistributions of source code must retain the above copyright
+ *     notice, this list of conditions and the following disclaimer.
+ *   * Redistributions in binary form must reproduce the above
+ *     copyright notice, this list of conditions and the following
+ *     disclaimer in the documentation and/or other materials provided
+ *     with the distribution.
+ *   * Neither the name of the copyright holder nor the names of its
+ *     contributors may be used to endorse or promote products derived
+ *     from this software without specific prior written permission.
+ *
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ *  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ *  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ *  FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ *  COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ *  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+ *  BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ *  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ *  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ *  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ *  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ *
+ *********************************************************************/
+#include <explore/hbug.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <queue>
+#include <tuple>
+#include <utility>
+
+namespace hbug
+{
+namespace
+{
+constexpr double INF = std::numeric_limits<double>::infinity();
+constexpr double PI = 3.14159265358979323846;
+const double SQRT2 = std::sqrt(2.0);
+// 4-neighbours in the order of the Python prototype, written there as
+// (row, col) with rows growing downwards: (-1, 0), (1, 0), (0, -1), (0, 1).
+// Here y grows upwards, so row - 1 is y + 1.
+constexpr int ORTHO[4][2] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
+constexpr int DIAG[4][2] = {{-1, 1}, {1, 1}, {-1, -1}, {1, -1}};
+}  // namespace
+
+HBug::HBug(const Params& params) : params_(params)
+{
+  const double a = params_.heading_deg * PI / 180.0;
+  dir_x_ = std::cos(a);
+  dir_y_ = std::sin(a);
+}
+
+void HBug::reset()
+{
+  started_ = false;
+  open_.clear();
+  incons_.clear();
+  dead_.clear();
+}
+
+void HBug::markDead(unsigned cell)
+{
+  dead_.insert(cell);
+  open_.erase(cell);
+  incons_.erase(cell);
+}
+
+void HBug::remap(const std::function<bool(unsigned, unsigned&)>& f)
+{
+  auto move = [&f](std::unordered_set<unsigned>& s) {
+    std::unordered_set<unsigned> out;
+    for (const unsigned c : s) {
+      unsigned n;
+      if (f(c, n)) {
+        out.insert(n);
+      }
+    }
+    s.swap(out);
+  };
+  move(open_);
+  move(incons_);
+  move(dead_);
+  if (started_) {
+    unsigned n;
+    if (f(start_, n)) {
+      start_ = n;
+    }
+    // a start that left the map keeps its old index: h is then measured from
+    // a shifted point; SLAM maps only grow, so this does not happen
+  }
+}
+
+double HBug::angleDeg(double ux, double uy, double vx, double vy)
+{
+  const double nu = std::hypot(ux, uy), nv = std::hypot(vx, vy);
+  if (nu == 0.0 || nv == 0.0) {
+    return 0.0;
+  }
+  double c = (ux * vx + uy * vy) / (nu * nv);
+  c = std::max(-1.0, std::min(1.0, c));
+  return std::acos(c) * 180.0 / PI;
+}
+
+double HBug::h(const Grid& grid, unsigned cell) const
+{
+  if (!params_.heading_task) {
+    return 0.0;
+  }
+  const int dx = static_cast<int>(cell % grid.width) - static_cast<int>(start_ % grid.width);
+  const int dy = static_cast<int>(cell / grid.width) - static_cast<int>(start_ / grid.width);
+  return -(dx * dir_x_ + dy * dir_y_);
+}
+
+void HBug::distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
+                       std::vector<double>& dist)
+{
+  const int w = grid.width, hgt = grid.height;
+  dist.assign(static_cast<size_t>(w) * hgt, INF);
+  auto free = [&](int x, int y) {
+    return x >= 0 && y >= 0 && x < w && y < hgt && grid.cost[y * w + x] < free_below;
+  };
+  const int sx = source % w, sy = source / w;
+  if (!free(sx, sy)) {
+    return;
+  }
+  using Item = std::pair<double, unsigned>;
+  std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap;
+  dist[source] = 0.0;
+  heap.push({0.0, source});
+  while (!heap.empty()) {
+    const auto [d, s] = heap.top();
+    heap.pop();
+    if (d > dist[s]) {
+      continue;
+    }
+    const int x = s % w, y = s / w;
+    for (const auto& o : ORTHO) {
+      const int nx = x + o[0], ny = y + o[1];
+      if (free(nx, ny)) {
+        const unsigned n = ny * w + nx;
+        if (d + 1.0 < dist[n]) {
+          dist[n] = d + 1.0;
+          heap.push({dist[n], n});
+        }
+      }
+    }
+    for (const auto& o : DIAG) {
+      const int nx = x + o[0], ny = y + o[1];
+      // no corner cutting: both orthogonal cells must be free
+      if (free(nx, ny) && free(nx, y) && free(x, ny)) {
+        const unsigned n = ny * w + nx;
+        if (d + SQRT2 < dist[n]) {
+          dist[n] = d + SQRT2;
+          heap.push({dist[n], n});
+        }
+      }
+    }
+  }
+}
+
+void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int min_cells,
+                         std::unordered_map<unsigned, FrontierCell>& out)
+{
+  const int w = grid.width, hgt = grid.height;
+  const size_t n = static_cast<size_t>(w) * hgt;
+  out.clear();
+  // one pass over the map, no copy of it: 1 byte per cell
+  // 0: not a frontier cell, 1: frontier cell not grouped yet, 2: grouped
+  std::vector<uint8_t> mark(n, 0);
+  for (int y = 0; y < hgt; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const unsigned i = y * w + x;
+      if (grid.cost[i] != UNKNOWN) {
+        continue;
+      }
+      for (const auto& o : ORTHO) {
+        const int nx = x + o[0], ny = y + o[1];
+        if (nx >= 0 && ny >= 0 && nx < w && ny < hgt && std::isfinite(dist[ny * w + nx])) {
+          mark[i] = 1;
+          break;
+        }
+      }
+    }
+  }
+  std::vector<unsigned> group, stack;
+  for (unsigned i = 0; i < n; ++i) {
+    if (mark[i] != 1) {
+      continue;
+    }
+    group.clear();
+    stack.assign(1, i);
+    mark[i] = 2;
+    while (!stack.empty()) {  // explicit stack, no recursion
+      const unsigned c = stack.back();
+      stack.pop_back();
+      group.push_back(c);
+      const int x = c % w, y = c / w;
+      for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+          const int nx = x + dx, ny = y + dy;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < w && ny < hgt &&
+              mark[ny * w + nx] == 1) {
+            mark[ny * w + nx] = 2;
+            stack.push_back(ny * w + nx);
+          }
+        }
+      }
+    }
+    if (static_cast<int>(group.size()) < min_cells) {
+      continue;
+    }
+    for (const unsigned c : group) {
+      const int x = c % w, y = c / w;
+      double best = INF;
+      unsigned via = c;
+      for (const auto& o : ORTHO) {
+        const int nx = x + o[0], ny = y + o[1];
+        if (nx >= 0 && ny >= 0 && nx < w && ny < hgt && dist[ny * w + nx] < best) {
+          best = dist[ny * w + nx];
+          via = ny * w + nx;
+        }
+      }
+      out[c] = {via, best};
+    }
+  }
+}
+
+Decision HBug::decide(const Grid& grid, unsigned robot)
+{
+  if (!started_) {
+    started_ = true;
+    start_ = robot;
+  }
+  distanceMap(grid, robot, params_.free_below, dist_);
+  frontierCells(grid, dist_, params_.min_frontier_cells, front_);
+  for (const unsigned c : dead_) {
+    front_.erase(c);
+  }
+  // seen cells leave the lists; new frontier cells enter OPEN
+  for (auto it = incons_.begin(); it != incons_.end();) {
+    it = front_.count(*it) ? std::next(it) : incons_.erase(it);
+  }
+  open_.clear();
+  for (const auto& kv : front_) {
+    if (!incons_.count(kv.first)) {
+      open_.insert(kv.first);
+    }
+  }
+  const int w = grid.width;
+  auto vec = [w](unsigned from, unsigned to) {
+    return std::make_pair(static_cast<double>(static_cast<int>(to % w) - static_cast<int>(from % w)),
+                          static_cast<double>(static_cast<int>(to / w) - static_cast<int>(from / w)));
+  };
+  if (params_.cone_deg > 0.0 && params_.heading_task) {
+    for (auto it = open_.begin(); it != open_.end();) {
+      const auto v = vec(start_, *it);
+      if (*it != start_ && angleDeg(v.first, v.second, dir_x_, dir_y_) > params_.cone_deg) {
+        incons_.insert(*it);
+        it = open_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  Decision d;
+  while (true) {
+    const bool from_incons = open_.empty();
+    const auto& pool = from_incons ? incons_ : open_;
+    if (pool.empty()) {
+      d.status = Status::DONE;
+      return d;
+    }
+    // smallest key (h, g, row, col), rows counted from the top of the map as
+    // in the Python prototype, so that ties are broken the same way
+    bool first = true;
+    std::tuple<double, double, int, int> best;
+    unsigned target = 0;
+    for (const unsigned c : pool) {
+      const std::tuple<double, double, int, int> key{
+          h(grid, c), front_[c].g, grid.height - 1 - static_cast<int>(c / w),
+          static_cast<int>(c % w)};
+      if (first || key < best) {
+        best = key;
+        target = c;
+        first = false;
+      }
+    }
+    const FrontierCell& fc = front_[target];
+    if (fc.approach == robot) {
+      // a frontier cell next to the robot that the sensor cannot see
+      markDead(target);
+      continue;
+    }
+    d.status = Status::MOVE;
+    d.target = target;
+    d.approach = fc.approach;
+    d.g = fc.g;
+    d.from_incons = from_incons;
+    break;
+  }
+  if (d.from_incons) {
+    incons_.erase(d.target);
+    open_.insert(d.target);
+  }
+  if (params_.inconsistency) {
+    const auto ref = vec(robot, d.target);
+    for (auto it = open_.begin(); it != open_.end();) {
+      const auto v = vec(robot, *it);
+      if (*it != d.target &&
+          angleDeg(v.first, v.second, ref.first, ref.second) >= params_.side_angle_deg - 1e-9) {
+        incons_.insert(*it);
+        it = open_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  return d;
+}
+
+}  // namespace hbug

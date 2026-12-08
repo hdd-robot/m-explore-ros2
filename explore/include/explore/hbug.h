@@ -1,0 +1,150 @@
+/*********************************************************************
+ *
+ * Software License Agreement (BSD License)
+ *
+ *  Copyright (c) 2026, Halim Djerroud.
+ *  All rights reserved.
+ *
+ *  Redistribution and use in source and binary forms, with or without
+ *  modification, are permitted provided that the following conditions
+ *  are met:
+ *
+ *   * Redistributions of source code must retain the above copyright
+ *     notice, this list of conditions and the following disclaimer.
+ *   * Redistributions in binary form must reproduce the above
+ *     copyright notice, this list of conditions and the following
+ *     disclaimer in the documentation and/or other materials provided
+ *     with the distribution.
+ *   * Neither the name of the copyright holder nor the names of its
+ *     contributors may be used to endorse or promote products derived
+ *     from this software without specific prior written permission.
+ *
+ *  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ *  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ *  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ *  FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ *  COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ *  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+ *  BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+ *  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ *  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ *  LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ *  ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ *  POSSIBILITY OF SUCH DAMAGE.
+ *
+ *********************************************************************/
+#ifndef EXPLORE_HBUG_H_
+#define EXPLORE_HBUG_H_
+
+#include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+/**
+ * HBug (Heuristic Bug): directed frontier exploration.
+ *
+ * The frontier cells (unknown cells with a free, reachable 4-neighbour) are
+ * ranked by the key (h, g): h is minus the progress along a heading (0 for a
+ * full exploration), g the path length from the robot; the order is
+ * lexicographic. The frontier cells on the sides of the chosen motion (at
+ * side_angle or more from it) are deferred: they wait in INCONS and are taken
+ * only when OPEN is empty. Optionally, the frontier cells outside a cone
+ * around the heading, apex at the start, are deferred too.
+ *
+ * This class has no ROS dependency: it works on a cost array with the
+ * conventions of nav2_costmap_2d (255 unknown, 0 free), indices
+ * idx = y * width + x, x and y growing along the axes of the map frame.
+ * It takes the same decisions as the Python prototype written for the
+ * paper; the tests use the same scenes.
+ */
+namespace hbug
+{
+constexpr uint8_t UNKNOWN = 255;
+
+struct Grid {
+  int width = 0;
+  int height = 0;
+  const uint8_t* cost = nullptr;  // width * height cells
+};
+
+struct Params {
+  bool heading_task = true;     // false: full exploration (h = 0)
+  double heading_deg = 0.0;     // map frame, counterclockwise from +x
+  double side_angle_deg = 90.0;
+  double cone_deg = 0.0;        // > 0: defer the frontier cells outside the cone
+  bool inconsistency = true;    // false: the greedy explorer by (h, g)
+  int min_frontier_cells = 1;   // groups (8-connected) smaller are ignored
+  uint8_t free_below = 1;       // a cell is free when cost < free_below
+};
+
+enum class Status { MOVE, DONE };
+
+struct Decision {
+  Status status = Status::DONE;
+  unsigned target = 0;      // frontier cell chosen
+  unsigned approach = 0;    // free neighbour of target to go to
+  double g = 0.0;           // path length to approach, in cells
+  bool from_incons = false;
+};
+
+class HBug
+{
+public:
+  explicit HBug(const Params& params = Params());
+
+  /** Forget the start, the lists and the dead cells. */
+  void reset();
+
+  /** One decision, robot at cell index ``robot`` (taken as the start at
+   *  the first decision after reset). */
+  Decision decide(const Grid& grid, unsigned robot);
+
+  /** A frontier cell the robot reached without seeing it, or could not
+   *  reach: ignored from now on. */
+  void markDead(unsigned cell);
+
+  /** The map has been resized or moved (SLAM): ``f(old, new)`` gives the new
+   *  index of a cell, or returns false if it left the map (it is dropped). */
+  void remap(const std::function<bool(unsigned, unsigned&)>& f);
+
+  const std::unordered_set<unsigned>& open() const { return open_; }
+  const std::unordered_set<unsigned>& incons() const { return incons_; }
+  const std::unordered_set<unsigned>& dead() const { return dead_; }
+  const Params& params() const { return params_; }
+  bool started() const { return started_; }
+  unsigned start() const { return start_; }
+
+  /** Shortest path lengths (cells, 8-connected, no corner cutting) from
+   *  ``source`` through free cells; infinity elsewhere. */
+  static void distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
+                          std::vector<double>& dist);
+
+  struct FrontierCell {
+    unsigned approach;
+    double g;
+  };
+  /** Frontier cells reachable in ``dist``, groups smaller than min_cells
+   *  dropped. */
+  static void frontierCells(const Grid& grid, const std::vector<double>& dist,
+                            int min_cells,
+                            std::unordered_map<unsigned, FrontierCell>& out);
+
+private:
+  double h(const Grid& grid, unsigned cell) const;
+  static double angleDeg(double ux, double uy, double vx, double vy);
+
+  Params params_;
+  bool started_ = false;
+  unsigned start_ = 0;
+  double dir_x_ = 1.0, dir_y_ = 0.0;
+  std::unordered_set<unsigned> open_, incons_, dead_;
+  // buffers kept between decisions to avoid reallocating
+  std::vector<double> dist_;
+  std::unordered_map<unsigned, FrontierCell> front_;
+};
+
+}  // namespace hbug
+
+#endif
