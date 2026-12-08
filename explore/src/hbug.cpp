@@ -365,13 +365,67 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
   }
 }
 
+bool HBug::clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
+                     unsigned target, int range, unsigned& goal)
+{
+  const int w = grid.width, hgt = grid.height;
+  const int tx = target % w, ty = target / w;
+  // ligne de vue : Bresenham de la case candidate à la cible, toutes les cases
+  // strictement entre les deux connues et libres
+  auto sight = [&](int x0, int y0) {
+    int dx = std::abs(tx - x0), dy = -std::abs(ty - y0);
+    const int sx = x0 < tx ? 1 : -1, sy = y0 < ty ? 1 : -1;
+    int err = dx + dy, x = x0, y = y0;
+    while (true) {
+      const int e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y += sy;
+      }
+      if (x == tx && y == ty) {
+        return true;
+      }
+      const uint8_t c = grid.cost[y * w + x];
+      if (c == UNKNOWN || c >= free_below) {
+        return false;
+      }
+    }
+  };
+  bool found = false;
+  double best = 0.0;
+  const long r2 = static_cast<long>(range) * range;
+  for (int y = std::max(0, ty - range); y <= std::min(hgt - 1, ty + range); ++y) {
+    for (int x = std::max(0, tx - range); x <= std::min(w - 1, tx + range); ++x) {
+      const long ddx = x - tx, ddy = y - ty;
+      const unsigned c = y * w + x;
+      if (ddx * ddx + ddy * ddy >= r2 || c == target || !std::isfinite(dist[c])) {
+        continue;
+      }
+      if ((!found || dist[c] < best) && sight(x, y)) {
+        found = true;
+        best = dist[c];
+        goal = c;
+      }
+    }
+  }
+  return found;
+}
+
 Decision HBug::decide(const Grid& grid, unsigned robot)
 {
   if (!started_) {
     started_ = true;
     start_ = robot;
   }
-  distanceMap(grid, robot, params_.free_below, dist_, params_.clearance_cells);
+  const bool clear_goal = params_.goal_range_cells > 0 && params_.clearance_cells > 0;
+  distanceMap(grid, robot, params_.free_below, dist_, clear_goal ? 0 : params_.clearance_cells);
+  if (clear_goal) {
+    distanceMap(grid, robot, params_.free_below, dist_clear_, params_.clearance_cells);
+  }
   frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells);
   for (const unsigned c : dead_) {
     front_.erase(c);
@@ -448,12 +502,23 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
       markDead(target);
       continue;
     }
+    unsigned goal = fc.approach;
+    if (clear_goal) {
+      // une case dégagée d'où la cible se voit ; sinon la cible est morte
+      if (!clearGoal(grid, dist_clear_, params_.free_below, target, params_.goal_range_cells,
+                     goal) ||
+          goal == robot) {
+        markDead(target);
+        continue;
+      }
+    }
     d.status = Status::MOVE;
     d.target = target;
     d.approach = fc.approach;
     d.goal = params_.goal_pullback_cells > 0.0
-                 ? pullBack(grid, dist_, fc.approach, params_.goal_pullback_cells)
-                 : fc.approach;
+                 ? pullBack(grid, clear_goal ? dist_clear_ : dist_, goal,
+                            params_.goal_pullback_cells)
+                 : goal;
     d.g = fc.g;
     d.from_incons = from_incons;
     break;

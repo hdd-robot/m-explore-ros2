@@ -2,6 +2,7 @@
 // prototype of the paper. The maps are written as in the
 // prototype, rows from the top; row r is y = height - 1 - r here.
 #include <explore/hbug.h>
+#include <cmath>
 #include <gtest/gtest.h>
 
 #include <set>
@@ -286,4 +287,72 @@ TEST(HBugMinUnknown, TheRegionIsMeasuredOnceForAllItsCells)
   for (const auto& kv : front) cells.insert(rc(kv.first));
   for (int r = 5; r < 8; ++r) EXPECT_TRUE(cells.count({r, 23}));
   EXPECT_FALSE(cells.count({10, 21}));
+}
+
+TEST(HBugGoalRange, TheClearanceChoosesTheGoalNotTheFrontier)
+{
+  // the slot, too narrow for the robot, stays a frontier: it is seen from a
+  // clear cell of the room, in line with it. The robot starts where it does
+  // not see the end of the slot (a target in sight of the robot and still
+  // unknown is one the sensor cannot see: dead, as an approach cell under
+  // the robot)
+  const Map m = slotAndDoor();
+  hbug::Params p;
+  p.heading_task = false;
+  p.clearance_cells = 2;
+  p.goal_range_cells = 12;
+  hbug::HBug hb(p);
+  const auto d = hb.decide(m.grid(), idx(15, 10));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target), std::make_pair(12, 28));
+  const auto g = rc(d.goal);
+  EXPECT_EQ(g.first, 12);   // in line with the slot
+  EXPECT_LE(g.second, 19);  // in the room, clear of the walls
+  std::vector<double> clear;
+  hbug::HBug::distanceMap(m.grid(), idx(15, 10), 1, clear, 2);
+  EXPECT_TRUE(std::isfinite(clear[d.goal]));
+  // without goal range, the clearance removes the slot
+  p.goal_range_cells = 0;
+  hbug::HBug old(p);
+  EXPECT_NE(rc(old.decide(m.grid(), idx(15, 10)).target).first, 12);
+}
+
+TEST(HBugGoalRange, AFrontierSeenFromNoClearCellInRangeIsDead)
+{
+  const Map m = slotAndDoor();
+  hbug::Params p;
+  p.heading_task = false;
+  p.clearance_cells = 2;
+  p.goal_range_cells = 5;   // the room is 9 cells from the end of the slot
+  hbug::HBug hb(p);
+  const auto d = hb.decide(m.grid(), idx(15, 10));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target).second, 28);
+  EXPECT_NE(rc(d.target).first, 12);  // the door, not the slot
+  EXPECT_TRUE(hb.dead().count(idx(12, 28)));
+}
+
+TEST(HBugGoalRange, TheGoalSeesTheTargetThroughKnownFreeCells)
+{
+  const Map m = slotAndDoor();
+  unsigned goal = 0;
+  std::vector<double> clear;
+  hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, clear, 2);
+  // the end of the slot is seen only along the slot (from far away, a
+  // shallow line from the next row also enters it)
+  for (int range : {10, 12}) {
+    ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), clear, 1, idx(12, 28), range, goal));
+    EXPECT_EQ(rc(goal).first, 12);
+  }
+  ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), clear, 1, idx(12, 28), 20, goal));
+  EXPECT_NEAR(rc(goal).first, 12, 1);
+  EXPECT_LE(rc(goal).second, 20);
+  // the middle rows of the door (5 cells wide) are clear: a goal in the door
+  ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), clear, 1, idx(6, 28), 3, goal));
+  EXPECT_NEAR(rc(goal).first, 6, 1);
+  EXPECT_GE(rc(goal).second, 25);
+  // a target in a wall pocket, behind the wall, is seen from nowhere
+  Map w = slotAndDoor();
+  w.set(15, 22, UNK);  // unknown cell inside the east wall, not in sight
+  EXPECT_FALSE(hbug::HBug::clearGoal(w.grid(), clear, 1, idx(15, 22), 12, goal));
 }

@@ -98,6 +98,14 @@ struct Params {
   // thick walls, holes between lidar rays and hidden corners are small
   // unknown regions: they are not frontiers. 0: every unknown region counts.
   int min_unknown_cells = 0;
+  // > 0, with clearance_cells > 0: the clearance chooses the goal, not the
+  // frontiers. Frontier cells are searched without clearance (as in the
+  // Python prototype); the goal is the clear cell (clearance_cells), closest
+  // to the robot along a clear path, from which the target cell is in line of
+  // sight (known free cells in between) and closer than this (cells). With no
+  // such cell, the target is dead. 0: the clearance also decides which
+  // frontier cells exist (a frontier in a corner is never a target).
+  int goal_range_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -152,6 +160,12 @@ public:
   static unsigned pullBack(const Grid& grid, const std::vector<double>& dist, unsigned from,
                            double length);
 
+  /** The cell with the smallest finite ``dist`` closer than ``range`` cells
+   *  to ``target``, from which ``target`` is in line of sight (every cell
+   *  strictly between them known and free); false if there is none. */
+  static bool clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
+                        unsigned target, int range, unsigned& goal);
+
   struct FrontierCell {
     unsigned approach;
     double g;
@@ -176,6 +190,7 @@ private:
   std::unordered_set<unsigned> dead_zones_;  // centres, if dead_radius_cells > 0
   // buffers kept between decisions to avoid reallocating
   std::vector<double> dist_;
+  std::vector<double> dist_clear_;  // with clearance, when goal_range_cells > 0
   std::unordered_map<unsigned, FrontierCell> front_;
 };
 
