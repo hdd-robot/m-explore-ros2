@@ -477,6 +477,12 @@ void Explore::makePlanHBug()
     }
     const hbug::Grid grid{static_cast<int>(cm->getSizeInCellsX()),
                           static_cast<int>(cm->getSizeInCellsY()), cm->getCharMap()};
+    // the previous target, to say why it is dropped if the target changes
+    unsigned prev_mx, prev_my;
+    const bool had_prev = hbug_has_target_ &&
+                          cm->worldToMap(hbug_target_.x, hbug_target_.y, prev_mx, prev_my);
+    const unsigned prev_cell = had_prev ? cm->getIndex(prev_mx, prev_my) : 0;
+    const geometry_msgs::msg::Point prev_target = hbug_target_;
     const auto t0 = std::chrono::steady_clock::now();
     d = hbug_->decide(grid, robot);
     ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -489,6 +495,38 @@ void Explore::makePlanHBug()
       cm->mapToWorld(x, y, hbug_target_.x, hbug_target_.y);
       cm->indexToCells(d.goal, x, y);
       cm->mapToWorld(x, y, hbug_goal_.x, hbug_goal_.y);
+      if (had_prev && d.target != prev_cell) {
+        // outranked: still a frontier cell in OPEN; deferred: moved to INCONS;
+        // dead; seen: no longer unknown; filtered: unknown but no longer a
+        // reachable frontier cell (group too small, dead zone, clearance)
+        const char* why = hbug_->open().count(prev_cell)     ? "outranked"
+                          : hbug_->incons().count(prev_cell) ? "deferred"
+                          : hbug_->dead().count(prev_cell)   ? "dead"
+                          : cm->getCharMap()[prev_cell] != nav2_costmap_2d::NO_INFORMATION
+                              ? "seen"
+                              : "filtered";
+        unsigned sx, sy;
+        double wx = 0.0, wy = 0.0;
+        cm->indexToCells(hbug_->start(), sx, sy);
+        cm->mapToWorld(sx, sy, wx, wy);
+        const double a = hbug_->params().heading_deg * M_PI / 180.0;
+        auto progress = [&](const geometry_msgs::msg::Point& p) {
+          return hbug_->params().heading_task
+                     ? (p.x - wx) * std::cos(a) + (p.y - wy) * std::sin(a)
+                     : 0.0;
+        };
+        auto dist = [](const geometry_msgs::msg::Point& p, double x0, double y0) {
+          return std::hypot(p.x - x0, p.y - y0);
+        };
+        RCLCPP_INFO(logger_,
+                    "HBug target change: (%.2f, %.2f) -> (%.2f, %.2f), old %s; "
+                    "progress %.2f -> %.2f m; from robot %.1f -> %.1f m%s",
+                    prev_target.x, prev_target.y, hbug_target_.x, hbug_target_.y, why,
+                    progress(prev_target), progress(hbug_target_),
+                    dist(prev_target, pose.position.x, pose.position.y),
+                    dist(hbug_target_, pose.position.x, pose.position.y),
+                    d.from_incons ? ", new from INCONS" : "");
+      }
     }
   }
   RCLCPP_INFO(logger_, "HBug decision: %.1f ms, OPEN %zu, INCONS %zu, dead %zu%s", ms,
