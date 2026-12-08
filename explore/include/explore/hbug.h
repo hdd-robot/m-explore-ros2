@@ -88,6 +88,11 @@ struct Params {
   // the target cell, as in the Python prototype. On a fine map, one dead cell
   // is one cell of a long frontier: the next one is tried, and fails again.
   int dead_radius_cells = 0;
+  // > 0: the goal to drive to is not the approach cell, next to the unknown,
+  // but the cell this far back (cells, along the path) on a shortest path
+  // from the robot: a known, clear place from which the sensor sees the
+  // frontier. 0: the goal is the approach cell, as in the Python prototype.
+  double goal_pullback_cells = 0.0;
 };
 
 enum class Status { MOVE, DONE };
@@ -96,6 +101,7 @@ struct Decision {
   Status status = Status::DONE;
   unsigned target = 0;      // frontier cell chosen
   unsigned approach = 0;    // free neighbour of target to go to
+  unsigned goal = 0;        // where to drive: approach, pulled back if asked
   double g = 0.0;           // path length to approach, in cells
   bool from_incons = false;
 };
@@ -134,6 +140,12 @@ public:
    *  ``clearance_cells``, see Params); infinity elsewhere. */
   static void distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
                           std::vector<double>& dist, int clearance_cells = 0);
+
+  /** From ``from``, go back along a shortest path to the source of ``dist``
+   *  (steepest descent, neighbours in a fixed order, no corner cutting) for
+   *  at least ``length`` cells, or until the source. */
+  static unsigned pullBack(const Grid& grid, const std::vector<double>& dist, unsigned from,
+                           double length);
 
   struct FrontierCell {
     unsigned approach;

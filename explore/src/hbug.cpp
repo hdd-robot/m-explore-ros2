@@ -213,6 +213,41 @@ void HBug::distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
   }
 }
 
+unsigned HBug::pullBack(const Grid& grid, const std::vector<double>& dist, unsigned from,
+                        double length)
+{
+  const int w = grid.width, hgt = grid.height;
+  auto finite = [&](int x, int y) {
+    return x >= 0 && y >= 0 && x < w && y < hgt && std::isfinite(dist[y * w + x]);
+  };
+  unsigned c = from;
+  double walked = 0.0;
+  while (walked < length && dist[c] > 0.0) {
+    const int x = c % w, y = c / w;
+    bool moved = false;
+    for (int k = 0; k < 8 && !moved; ++k) {
+      const bool diag = k >= 4;
+      const int dx = diag ? DIAG[k - 4][0] : ORTHO[k][0];
+      const int dy = diag ? DIAG[k - 4][1] : ORTHO[k][1];
+      const int nx = x + dx, ny = y + dy;
+      if (!finite(nx, ny) || (diag && !(finite(nx, y) && finite(x, ny)))) {
+        continue;
+      }
+      const double step = diag ? SQRT2 : 1.0;
+      const unsigned n = ny * w + nx;
+      if (std::abs(dist[n] + step - dist[c]) < 1e-9) {
+        walked += step;
+        c = n;
+        moved = true;
+      }
+    }
+    if (!moved) {
+      break;  // not on a shortest path (should not happen)
+    }
+  }
+  return c;
+}
+
 void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int min_cells,
                          std::unordered_map<unsigned, FrontierCell>& out)
 {
@@ -366,6 +401,9 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
     d.status = Status::MOVE;
     d.target = target;
     d.approach = fc.approach;
+    d.goal = params_.goal_pullback_cells > 0.0
+                 ? pullBack(grid, dist_, fc.approach, params_.goal_pullback_cells)
+                 : fc.approach;
     d.g = fc.g;
     d.from_incons = from_incons;
     break;

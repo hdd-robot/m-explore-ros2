@@ -36,6 +36,36 @@ int hbug_decide(void* h, const unsigned char* cost, int width, int height, unsig
   return 1;
 }
 
+// The same, with the settings added for RatBot (0 = as hbug_new); out of
+// hbug_decide_ex = {target, approach, goal}
+void* hbug_new_ex(int heading_task, double heading_deg, double side_angle_deg, double cone_deg,
+                  int inconsistency, int min_frontier_cells, int clearance_cells,
+                  int dead_radius_cells, double goal_pullback_cells)
+{
+  auto* b = static_cast<hbug::HBug*>(hbug_new(heading_task, heading_deg, side_angle_deg,
+                                              cone_deg, inconsistency, min_frontier_cells));
+  hbug::Params p = b->params();
+  delete b;
+  p.clearance_cells = clearance_cells;
+  p.dead_radius_cells = dead_radius_cells;
+  p.goal_pullback_cells = goal_pullback_cells;
+  return new hbug::HBug(p);
+}
+
+int hbug_decide_ex(void* h, const unsigned char* cost, int width, int height, unsigned robot,
+                   unsigned* out)
+{
+  hbug::Grid g{width, height, cost};
+  const hbug::Decision d = static_cast<hbug::HBug*>(h)->decide(g, robot);
+  if (d.status == hbug::Status::DONE) {
+    return 0;
+  }
+  out[0] = d.target;
+  out[1] = d.approach;
+  out[2] = d.goal;
+  return 1;
+}
+
 unsigned hbug_list_sizes(void* h, unsigned* out)
 {
   auto* b = static_cast<hbug::HBug*>(h);
