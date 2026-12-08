@@ -41,7 +41,7 @@ int hbug_decide(void* h, const unsigned char* cost, int width, int height, unsig
 void* hbug_new_ex(int heading_task, double heading_deg, double side_angle_deg, double cone_deg,
                   int inconsistency, int min_frontier_cells, int clearance_cells,
                   int dead_radius_cells, double goal_pullback_cells, int min_unknown_cells,
-                  int goal_range_cells)
+                  int min_unknown_depth_cells, int goal_range_cells)
 {
   auto* b = static_cast<hbug::HBug*>(hbug_new(heading_task, heading_deg, side_angle_deg,
                                               cone_deg, inconsistency, min_frontier_cells));
@@ -51,6 +51,7 @@ void* hbug_new_ex(int heading_task, double heading_deg, double side_angle_deg, d
   p.dead_radius_cells = dead_radius_cells;
   p.goal_pullback_cells = goal_pullback_cells;
   p.min_unknown_cells = min_unknown_cells;
+  p.min_unknown_depth_cells = min_unknown_depth_cells;
   p.goal_range_cells = goal_range_cells;
   return new hbug::HBug(p);
 }

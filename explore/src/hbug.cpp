@@ -249,7 +249,8 @@ unsigned HBug::pullBack(const Grid& grid, const std::vector<double>& dist, unsig
 }
 
 void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int min_cells,
-                         std::unordered_map<unsigned, FrontierCell>& out, int min_unknown_cells)
+                         std::unordered_map<unsigned, FrontierCell>& out, int min_unknown_cells,
+                         int min_unknown_depth_cells)
 {
   const int w = grid.width, hgt = grid.height;
   const size_t n = static_cast<size_t>(w) * hgt;
@@ -320,6 +321,85 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
     for (unsigned i = 0; i < n; ++i) {
       if (mark[i] == 1 && region[i] == 1) {
         mark[i] = 0;  // a small unknown region: not a frontier
+      }
+    }
+  }
+  if (min_unknown_depth_cells > 0) {
+    // profondeur de chaque case inconnue : pas (8-connexes) depuis la case
+    // connue la plus proche, comptée jusqu'à min_unknown_depth_cells ; -1 =
+    // au-delà (ou une zone sans aucune case connue)
+    const int dmax = min_unknown_depth_cells;
+    std::vector<int> depth(n, -1);
+    std::vector<unsigned> layer, next;
+    for (unsigned i = 0; i < n; ++i) {
+      if (grid.cost[i] != UNKNOWN) {
+        depth[i] = 0;
+        layer.push_back(i);
+      }
+    }
+    for (int d = 1; d < dmax && !layer.empty(); ++d) {
+      next.clear();
+      for (const unsigned c : layer) {
+        const int x = c % w, y = c / w;
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            const int nx = x + dx, ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= hgt) {
+              continue;
+            }
+            const unsigned m = ny * w + nx;
+            if (depth[m] < 0) {
+              depth[m] = d;
+              next.push_back(m);
+            }
+          }
+        }
+      }
+      layer.swap(next);
+    }
+    // une zone est épaisse si l'une de ses cases n'a pas été atteinte
+    // (profondeur >= dmax) ; verdict par zone : 0 non vue, 1 mince, 2 épaisse
+    std::vector<uint8_t> region(n, 0);
+    std::vector<unsigned> seen;
+    for (unsigned i = 0; i < n; ++i) {
+      if (mark[i] != 1 || region[i] != 0) {
+        continue;
+      }
+      seen.assign(1, i);
+      stack.assign(1, i);
+      region[i] = 3;
+      bool thick = depth[i] < 0;
+      while (!stack.empty() && !thick) {
+        const unsigned c = stack.back();
+        stack.pop_back();
+        const int x = c % w, y = c / w;
+        for (int dy = -1; dy <= 1 && !thick; ++dy) {
+          for (int dx = -1; dx <= 1 && !thick; ++dx) {
+            const int nx = x + dx, ny = y + dy;
+            if (!(dx || dy) || nx < 0 || ny < 0 || nx >= w || ny >= hgt) {
+              continue;
+            }
+            const unsigned m = ny * w + nx;
+            if (grid.cost[m] != UNKNOWN || region[m] == 3 || region[m] == 1) {
+              continue;
+            }
+            if (region[m] == 2 || depth[m] < 0) {
+              thick = true;
+              break;
+            }
+            region[m] = 3;
+            seen.push_back(m);
+            stack.push_back(m);
+          }
+        }
+      }
+      for (const unsigned c : seen) {
+        region[c] = thick ? 2 : 1;
+      }
+    }
+    for (unsigned i = 0; i < n; ++i) {
+      if (mark[i] == 1 && region[i] == 1) {
+        mark[i] = 0;  // a thin unknown region: not a frontier
       }
     }
   }
@@ -426,7 +506,8 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
   if (clear_goal) {
     distanceMap(grid, robot, params_.free_below, dist_clear_, params_.clearance_cells);
   }
-  frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells);
+  frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells,
+                params_.min_unknown_depth_cells);
   for (const unsigned c : dead_) {
     front_.erase(c);
   }

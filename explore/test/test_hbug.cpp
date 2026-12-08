@@ -355,4 +355,57 @@ TEST(HBugGoalRange, TheGoalSeesTheTargetThroughKnownFreeCells)
   Map w = slotAndDoor();
   w.set(15, 22, UNK);  // unknown cell inside the east wall, not in sight
   EXPECT_FALSE(hbug::HBug::clearGoal(w.grid(), clear, 1, idx(15, 22), 12, goal));
+
+namespace
+{
+// A room (rows 3-17, cols 2-19); along its east wall, a strip of unknown one
+// cell wide (col 20, rows 4-15), as a lidar grazing the wall leaves it; a
+// door (rows 8-12) through the strip and the wall (cols 20-22) to an unknown
+// room 7 cells wide (cols 23-29)
+Map stripAndRoom()
+{
+  Map m;
+  m.rect(3, 18, 2, 20, FREE);
+  m.rect(4, 16, 20, 21, UNK);    // the thin strip along the east wall
+  m.rect(8, 13, 22, 23, FREE);   // a door in the east wall, below the strip...
+  m.rect(8, 13, 20, 22, FREE);   // ... through the strip and the wall
+  m.rect(2, 19, 23, 30, UNK);    // the room behind the door, 7 cells deep
+  return m;
+}
+
+std::set<std::pair<int, int>> frontier(const Map& m, int min_area, int min_depth)
+{
+  std::vector<double> dist;
+  hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, dist);
+  std::unordered_map<unsigned, hbug::HBug::FrontierCell> front;
+  hbug::HBug::frontierCells(m.grid(), dist, 1, front, min_area, min_depth);
+  std::set<std::pair<int, int>> cells;
+  for (const auto& kv : front) cells.insert(rc(kv.first));
+  return cells;
+}
+}  // namespace
+
+TEST(HBugMinUnknownDepth, AThinStripAlongAWallIsNotAFrontier)
+{
+  const Map m = stripAndRoom();
+  // the door cuts the strip into two pieces of 4 and 3 cells: an area of 3
+  // cells keeps them, as a long strip passes a larger area
+  const auto area = frontier(m, 3, 0);
+  EXPECT_TRUE(area.count({5, 20}));
+  EXPECT_TRUE(area.count({10, 23}));
+  const auto deep = frontier(m, 0, 2);
+  EXPECT_FALSE(deep.count({5, 20}));
+  EXPECT_FALSE(deep.count({14, 20}));
+  EXPECT_TRUE(deep.count({10, 23})) << "the room behind the door stays";
+  const auto none = frontier(m, 0, 0);
+  EXPECT_TRUE(none.count({5, 20}));
+}
+
+TEST(HBugMinUnknownDepth, TheDepthMustBeReachedSomewhereInTheRegion)
+{
+  const Map m = stripAndRoom();
+  // the room behind the door is 7 cells wide: depth 3 inside it; asking for
+  // more than that removes it too
+  EXPECT_TRUE(frontier(m, 0, 3).count({10, 23}));
+  EXPECT_FALSE(frontier(m, 0, 5).count({10, 23}));
 }
