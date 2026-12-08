@@ -98,6 +98,12 @@ struct Params {
   // thick walls, holes between lidar rays and hidden corners are small
   // unknown regions: they are not frontiers. 0: every unknown region counts.
   int min_unknown_cells = 0;
+  // > 0: a frontier cell counts only if the unknown region it belongs to has
+  // a cell at least this far (cells, 8-connected steps) from every known
+  // cell: a thick region, a room. The thin strips of unknown that a lidar
+  // leaves along a wall it grazes are long (their area passes
+  // min_unknown_cells) but thin: they are not frontiers. 0: no test.
+  int min_unknown_depth_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -162,7 +168,7 @@ public:
   static void frontierCells(const Grid& grid, const std::vector<double>& dist,
                             int min_cells,
                             std::unordered_map<unsigned, FrontierCell>& out,
-                            int min_unknown_cells = 0);
+                            int min_unknown_cells = 0, int min_unknown_depth_cells = 0);
 
 private:
   double h(const Grid& grid, unsigned cell) const;

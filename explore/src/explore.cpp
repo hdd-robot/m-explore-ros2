@@ -90,6 +90,7 @@ Explore::Explore()
   this->declare_parameter<double>("hbug_dead_radius", 0.0);
   this->declare_parameter<double>("hbug_goal_pullback", 0.0);
   this->declare_parameter<double>("hbug_min_unknown_area", 0.0);
+  this->declare_parameter<double>("hbug_min_unknown_depth", 0.0);
 
   this->get_parameter("planner_frequency", planner_frequency_);
   this->get_parameter("progress_timeout", timeout);
@@ -128,16 +129,21 @@ Explore::Explore()
     this->get_parameter("hbug_min_unknown_area", min_unknown_area);
     hp.min_unknown_cells =
         std::max(0, static_cast<int>(std::ceil(min_unknown_area / (res * res) - 1e-9)));
+    double min_unknown_depth = 0.0;
+    this->get_parameter("hbug_min_unknown_depth", min_unknown_depth);
+    hp.min_unknown_depth_cells =
+        std::max(0, static_cast<int>(std::ceil(min_unknown_depth / res - 1e-9)));
     hbug_ = std::make_unique<hbug::HBug>(hp);
     RCLCPP_INFO(logger_,
                 "Strategy hbug: task %s, heading %.1f deg (map frame), side angle "
                 "%.1f deg, cone %.1f deg, inconsistency %s, min frontier %d cells, "
                 "clearance %d cells, dead radius %d cells, goal pullback %.1f cells, "
-                "min unknown region %d cells",
+                "min unknown region %d cells, min unknown depth %d cells",
                 hp.heading_task ? "heading" : "full", hp.heading_deg,
                 hp.side_angle_deg, hp.cone_deg, hp.inconsistency ? "on" : "off",
                 hp.min_frontier_cells, hp.clearance_cells, hp.dead_radius_cells,
-                hp.goal_pullback_cells, hp.min_unknown_cells);
+                hp.goal_pullback_cells, hp.min_unknown_cells,
+                hp.min_unknown_depth_cells);
   } else if (strategy_ != "explore_lite") {
     RCLCPP_ERROR(logger_, "Unknown strategy '%s', using explore_lite",
                  strategy_.c_str());
