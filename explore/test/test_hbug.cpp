@@ -124,3 +124,68 @@ TEST(HBug, RemapFollowsAGrownMap)
   EXPECT_EQ(hb.incons().size(), n);
   EXPECT_TRUE(hb.incons().count((H - 1 - 2) * (W + 5) + 10 + 5));
 }
+
+namespace
+{
+// A room (rows 3-17, cols 2-20) with, to the east, a slot one cell wide (row
+// 12) and a door five cells wide (rows 4-8), both leading to unknown cells
+Map slotAndDoor()
+{
+  Map m;
+  m.rect(3, 18, 2, 21, FREE);
+  m.rect(12, 13, 21, 28, FREE);   // the slot
+  m.set(12, 28, UNK);
+  m.rect(4, 9, 21, 28, FREE);     // the door
+  m.rect(4, 9, 28, 29, UNK);
+  return m;
+}
+
+std::set<std::pair<int, int>> reachableFrontier(const Map& m, unsigned robot, int clearance)
+{
+  std::vector<double> dist;
+  hbug::HBug::distanceMap(m.grid(), robot, 1, dist, clearance);
+  std::unordered_map<unsigned, hbug::HBug::FrontierCell> front;
+  hbug::HBug::frontierCells(m.grid(), dist, 1, front);
+  std::set<std::pair<int, int>> cells;
+  for (const auto& kv : front) cells.insert(rc(kv.first));
+  return cells;
+}
+}  // namespace
+
+TEST(HBugClearance, SlotIsAFrontierOnlyWithoutClearance)
+{
+  const Map m = slotAndDoor();
+  const auto point = reachableFrontier(m, idx(10, 10), 0);
+  EXPECT_TRUE(point.count({12, 28}));
+  const auto disc = reachableFrontier(m, idx(10, 10), 2);
+  EXPECT_FALSE(disc.count({12, 28}));
+  // the door stays a frontier: its middle rows are clear of the walls
+  EXPECT_TRUE(disc.count({6, 28}));
+}
+
+TEST(HBugClearance, RobotAgainstAWallCanLeaveIt)
+{
+  const Map m = slotAndDoor();
+  // robot on the free cell next to the north wall of the room
+  const auto cells = reachableFrontier(m, idx(3, 10), 2);
+  EXPECT_TRUE(cells.count({6, 28}));
+}
+
+TEST(HBugClearance, DecisionAvoidsTheSlot)
+{
+  const Map m = slotAndDoor();
+  hbug::Params p;
+  p.heading_task = false;  // full exploration: the closest frontier first
+  p.clearance_cells = 2;
+  hbug::HBug hb(p);
+  // the slot is closer to this start than the door
+  const auto d = hb.decide(m.grid(), idx(12, 18));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_NE(rc(d.target).first, 12);
+  hbug::Params p0 = p;
+  p0.clearance_cells = 0;
+  hbug::HBug point(p0);
+  const auto d0 = point.decide(m.grid(), idx(12, 18));
+  ASSERT_EQ(d0.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d0.target), std::make_pair(12, 28));
+}

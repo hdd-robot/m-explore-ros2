@@ -77,6 +77,12 @@ struct Params {
   bool inconsistency = true;    // false: the greedy explorer by (h, g)
   int min_frontier_cells = 1;   // groups (8-connected) smaller are ignored
   uint8_t free_below = 1;       // a cell is free when cost < free_below
+  // > 0: a free cell is passable only if no obstacle cell is closer than this
+  // (cells, centre to centre; unknown cells are not obstacles), so that a
+  // frontier in a gap narrower than the robot is not a target. The free cells
+  // around the robot stay passable, so that it can leave a wall. 0: the
+  // robot is a point, as in the Python prototype.
+  int clearance_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -117,9 +123,10 @@ public:
   unsigned start() const { return start_; }
 
   /** Shortest path lengths (cells, 8-connected, no corner cutting) from
-   *  ``source`` through free cells; infinity elsewhere. */
+   *  ``source`` through passable cells (free, and clear of obstacles by
+   *  ``clearance_cells``, see Params); infinity elsewhere. */
   static void distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
-                          std::vector<double>& dist);
+                          std::vector<double>& dist, int clearance_cells = 0);
 
   struct FrontierCell {
     unsigned approach;

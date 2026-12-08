@@ -10,6 +10,9 @@
 # hbug_cone: > 0 also defers the frontier cells outside the cone of this
 #   half-angle around the heading, apex at the start (search in a cone)
 # hbug_inconsistency: false gives the greedy explorer by (progress, distance)
+# hbug_clearance: metres; > 0, a free cell closer than this to an obstacle is
+#   not passable (about the robot radius plus a margin), so that frontiers in
+#   gaps narrower than the robot are not targets; 0: the robot is a point
 # min_frontier_size is shared with explore_lite; potential_scale, gain_scale,
 # orientation_scale and blacklist_reached are not used by hbug.
 /**:
@@ -29,3 +32,4 @@
     hbug_side_angle: 90.0
     hbug_cone: 0.0
     hbug_inconsistency: true
+    hbug_clearance: 0.0

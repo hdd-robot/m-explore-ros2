@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <queue>
@@ -126,14 +127,49 @@ double HBug::h(const Grid& grid, unsigned cell) const
 }
 
 void HBug::distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
-                       std::vector<double>& dist)
+                       std::vector<double>& dist, int clearance_cells)
 {
   const int w = grid.width, hgt = grid.height;
-  dist.assign(static_cast<size_t>(w) * hgt, INF);
-  auto free = [&](int x, int y) {
-    return x >= 0 && y >= 0 && x < w && y < hgt && grid.cost[y * w + x] < free_below;
-  };
+  const size_t n = static_cast<size_t>(w) * hgt;
+  dist.assign(n, INF);
   const int sx = source % w, sy = source / w;
+  // cells closer than clearance_cells to an obstacle: a disc stamped around
+  // each obstacle cell (unknown cells are not obstacles)
+  std::vector<uint8_t> blocked;
+  const int c = clearance_cells;
+  if (c > 0) {
+    blocked.assign(n, 0);
+    std::vector<std::pair<int, int>> disc;
+    for (int dy = -c; dy <= c; ++dy) {
+      for (int dx = -c; dx <= c; ++dx) {
+        if (dx * dx + dy * dy < c * c) {
+          disc.emplace_back(dx, dy);
+        }
+      }
+    }
+    for (int y = 0; y < hgt; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const uint8_t v = grid.cost[y * w + x];
+        if (v < free_below || v == UNKNOWN) {
+          continue;
+        }
+        for (const auto& [dx, dy] : disc) {
+          const int nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < w && ny < hgt) {
+            blocked[ny * w + nx] = 1;
+          }
+        }
+      }
+    }
+  }
+  auto free = [&](int x, int y) {
+    if (x < 0 || y < 0 || x >= w || y >= hgt || grid.cost[y * w + x] >= free_below) {
+      return false;
+    }
+    // near the robot, a blocked cell stays passable: the robot can leave a wall
+    return c == 0 || !blocked[y * w + x] ||
+           (std::abs(x - sx) <= c + 1 && std::abs(y - sy) <= c + 1);
+  };
   if (!free(sx, sy)) {
     return;
   }
@@ -245,7 +281,7 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
     started_ = true;
     start_ = robot;
   }
-  distanceMap(grid, robot, params_.free_below, dist_);
+  distanceMap(grid, robot, params_.free_below, dist_, params_.clearance_cells);
   frontierCells(grid, dist_, params_.min_frontier_cells, front_);
   for (const unsigned c : dead_) {
     front_.erase(c);
