@@ -19,6 +19,8 @@
 #   the path, in known clear space, instead of next to the unknown
 # hbug_min_unknown_area: square metres; > 0, a frontier counts only if the
 #   unknown region behind it is at least this large (not a pocket in a wall)
+# hbug_min_unknown_depth: metres; > 0, a frontier counts only if the unknown
+#   region behind it is this deep somewhere (not a thin strip along a wall)
 # min_frontier_size is shared with explore_lite; potential_scale, gain_scale,
 # orientation_scale and blacklist_reached are not used by hbug.
 /**:
@@ -42,3 +44,4 @@
     hbug_dead_radius: 0.0
     hbug_goal_pullback: 0.0
     hbug_min_unknown_area: 0.0
+    hbug_min_unknown_depth: 0.0
