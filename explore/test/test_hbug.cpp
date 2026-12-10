@@ -332,6 +332,39 @@ TEST(HBugGoalRange, AFrontierSeenFromNoClearCellInRangeIsDead)
   EXPECT_TRUE(hb.dead().count(idx(12, 28)));
 }
 
+TEST(HBugGoalRange, ARobotBehindADoorNarrowerThanTheClearanceKeepsItsTargets)
+{
+  // a large room (cols 2-18) whose west side is unknown, and a small room
+  // (cols 22-28) joined to it by a door one cell wide (row 12): the robot,
+  // in the small room, went through the door (Nav2 can) but no clear path
+  // leads back. The targets of the large room are seen from clear cells of
+  // the large room: they must not be killed (seen in Gazebo: one decision
+  // killed every target and HBug stopped at half the building)
+  Map m;
+  m.rect(3, 18, 2, 19, FREE);
+  m.rect(3, 18, 1, 2, UNK);
+  m.rect(9, 16, 22, 29, FREE);
+  m.rect(12, 13, 19, 22, FREE);
+  hbug::Params p;
+  p.heading_task = false;
+  p.clearance_cells = 2;
+  p.goal_range_cells = 6;
+  hbug::HBug hb(p);
+  std::vector<double> clear;
+  hbug::HBug::distanceMap(m.grid(), idx(12, 25), 1, clear, 2);
+  ASSERT_FALSE(std::isfinite(clear[idx(10, 10)]));  // the door is closed for the clearance
+  const auto d = hb.decide(m.grid(), idx(12, 25));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target).second, 1);
+  const auto g = rc(d.goal);
+  EXPECT_LE(g.second, 7);   // a clear cell of the large room, in range
+  EXPECT_GE(g.second, 2);
+  std::vector<uint8_t> blocked;
+  hbug::HBug::blockedCells(m.grid(), 1, 2, blocked);
+  EXPECT_FALSE(blocked[d.goal]);
+  EXPECT_TRUE(hb.dead().empty());
+}
+
 TEST(HBugGoalRange, TheGoalSeesTheTargetThroughKnownFreeCells)
 {
   const Map m = slotAndDoor();

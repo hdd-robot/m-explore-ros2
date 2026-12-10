@@ -160,6 +160,11 @@ public:
   static void distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
                           std::vector<double>& dist, int clearance_cells = 0);
 
+  /** Cells closer than ``clearance_cells`` to an obstacle (cost at least
+   *  ``free_below``, unknown excepted) set to 1, others to 0. */
+  static void blockedCells(const Grid& grid, uint8_t free_below, int clearance_cells,
+                           std::vector<uint8_t>& blocked);
+
   /** From ``from``, go back along a shortest path to the source of ``dist``
    *  (steepest descent, neighbours in a fixed order, no corner cutting) for
    *  at least ``length`` cells, or until the source. */
@@ -168,9 +173,11 @@ public:
 
   /** The cell with the smallest finite ``dist`` closer than ``range`` cells
    *  to ``target``, from which ``target`` is in line of sight (every cell
-   *  strictly between them known and free); false if there is none. */
+   *  strictly between them known and free) and, if ``blocked`` is given,
+   *  not blocked in it; false if there is none. */
   static bool clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
-                        unsigned target, int range, unsigned& goal);
+                        unsigned target, int range, unsigned& goal,
+                        const std::vector<uint8_t>* blocked = nullptr);
 
   struct FrontierCell {
     unsigned approach;
@@ -197,6 +204,7 @@ private:
   // buffers kept between decisions to avoid reallocating
   std::vector<double> dist_;
   std::vector<double> dist_clear_;  // with clearance, when goal_range_cells > 0
+  std::vector<uint8_t> blocked_;    // cells too close to an obstacle, idem
   std::unordered_map<unsigned, FrontierCell> front_;
 };
 
