@@ -365,6 +365,57 @@ TEST(HBugGoalRange, ARobotBehindADoorNarrowerThanTheClearanceKeepsItsTargets)
   EXPECT_TRUE(hb.dead().empty());
 }
 
+TEST(HBugGoalRange, TheGoalKeepsAMarginToTheUnknown)
+{
+  // the robot in the door, two cells from the unknown: the closest cell that
+  // sees the door frontier touches the unknown; with a margin of three cells
+  // the goal moves back from it (NavFn fails on goals next to the unknown)
+  const Map m = slotAndDoor();
+  std::vector<double> dist;
+  hbug::HBug::distanceMap(m.grid(), idx(6, 26), 1, dist);
+  std::vector<uint8_t> near(W * H, 0);
+  hbug::HBug::nearUnknown(m.grid(), 3, near);
+  unsigned plain = 0, margin = 0;
+  ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(6, 28), 12, plain));
+  ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(6, 28), 12, margin, nullptr, 3));
+  EXPECT_TRUE(near[plain]);
+  EXPECT_FALSE(near[margin]);
+  EXPECT_LE(rc(margin).second, 25);  // three columns or more from column 28
+  // in decide: the margin changes the goal, not the target
+  hbug::Params p;
+  p.heading_task = false;
+  p.clearance_cells = 1;
+  p.goal_range_cells = 12;
+  hbug::HBug hb0(p);
+  p.goal_unknown_margin_cells = 3;
+  hbug::HBug hb3(p);
+  const auto d0 = hb0.decide(m.grid(), idx(6, 24));
+  const auto d3 = hb3.decide(m.grid(), idx(6, 24));
+  ASSERT_EQ(d0.status, hbug::Status::MOVE);
+  ASSERT_EQ(d3.status, hbug::Status::MOVE);
+  EXPECT_EQ(d3.target, d0.target);
+  EXPECT_FALSE(near[d3.goal]);
+}
+
+TEST(HBugGoalRange, ATargetSeenOnlyNearTheUnknownIsNotDead)
+{
+  // the end of the slot is seen only along the slot, one cell wide, every
+  // cell of it next to the unknown: no goal keeps the margin, the target
+  // keeps a goal without it (seen in Gazebo: targets killed for good this
+  // way, HBug stopped at 60 % of the building)
+  const Map m = slotAndDoor();
+  hbug::Params p;
+  p.heading_task = false;
+  p.clearance_cells = 2;
+  p.goal_range_cells = 12;
+  p.goal_unknown_margin_cells = 30;  // no cell of the map keeps it
+  hbug::HBug hb(p);
+  const auto d = hb.decide(m.grid(), idx(15, 10));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target), std::make_pair(12, 28));
+  EXPECT_TRUE(hb.dead().empty());
+}
+
 TEST(HBugGoalRange, TheGoalSeesTheTargetThroughKnownFreeCells)
 {
   const Map m = slotAndDoor();

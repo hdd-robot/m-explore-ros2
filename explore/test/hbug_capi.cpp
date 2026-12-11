@@ -56,6 +56,22 @@ void* hbug_new_ex(int heading_task, double heading_deg, double side_angle_deg, d
   return new hbug::HBug(p);
 }
 
+// The same, with the margin of the goal to the unknown (cells)
+void* hbug_new_ex2(int heading_task, double heading_deg, double side_angle_deg, double cone_deg,
+                   int inconsistency, int min_frontier_cells, int clearance_cells,
+                   int dead_radius_cells, double goal_pullback_cells, int min_unknown_cells,
+                   int min_unknown_depth_cells, int goal_range_cells, int goal_unknown_margin_cells)
+{
+  auto* b = static_cast<hbug::HBug*>(hbug_new_ex(
+      heading_task, heading_deg, side_angle_deg, cone_deg, inconsistency, min_frontier_cells,
+      clearance_cells, dead_radius_cells, goal_pullback_cells, min_unknown_cells,
+      min_unknown_depth_cells, goal_range_cells));
+  hbug::Params p = b->params();
+  delete b;
+  p.goal_unknown_margin_cells = goal_unknown_margin_cells;
+  return new hbug::HBug(p);
+}
+
 int hbug_decide_ex(void* h, const unsigned char* cost, int width, int height, unsigned robot,
                    unsigned* out)
 {
