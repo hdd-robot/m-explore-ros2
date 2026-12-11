@@ -166,6 +166,33 @@ void HBug::blockedCells(const Grid& grid, uint8_t free_below, int clearance_cell
   }
 }
 
+void HBug::nearUnknown(const Grid& grid, int margin_cells, std::vector<uint8_t>& mask)
+{
+  // disque de rayon margin_cells autour de chaque case inconnue
+  const int w = grid.width, hgt = grid.height, m = margin_cells;
+  std::vector<std::pair<int, int>> disc;
+  for (int dy = -m; dy <= m; ++dy) {
+    for (int dx = -m; dx <= m; ++dx) {
+      if (dx * dx + dy * dy < m * m) {
+        disc.emplace_back(dx, dy);
+      }
+    }
+  }
+  for (int y = 0; y < hgt; ++y) {
+    for (int x = 0; x < w; ++x) {
+      if (grid.cost[y * w + x] != UNKNOWN) {
+        continue;
+      }
+      for (const auto& [dx, dy] : disc) {
+        const int nx = x + dx, ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < w && ny < hgt) {
+          mask[ny * w + nx] = 1;
+        }
+      }
+    }
+  }
+}
+
 void HBug::distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
                        std::vector<double>& dist, int clearance_cells)
 {
@@ -458,9 +485,23 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
 
 bool HBug::clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
                      unsigned target, int range, unsigned& goal,
-                     const std::vector<uint8_t>* blocked)
+                     const std::vector<uint8_t>* blocked, int unknown_margin)
 {
   const int w = grid.width, hgt = grid.height;
+  // une case inconnue à moins de unknown_margin cases de (x0, y0)
+  const int um = unknown_margin;
+  auto nearUnknownCell = [&](int x0, int y0) {
+    for (int dy = -um; dy <= um; ++dy) {
+      for (int dx = -um; dx <= um; ++dx) {
+        const int x = x0 + dx, y = y0 + dy;
+        if (dx * dx + dy * dy < um * um && x >= 0 && y >= 0 && x < w && y < hgt &&
+            grid.cost[y * w + x] == UNKNOWN) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   const int tx = target % w, ty = target / w;
   // ligne de vue : Bresenham de la case candidate à la cible, toutes les cases
   // strictement entre les deux connues et libres
@@ -498,7 +539,7 @@ bool HBug::clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t 
           (blocked && (*blocked)[c])) {
         continue;
       }
-      if ((!found || dist[c] < best) && sight(x, y)) {
+      if ((!found || dist[c] < best) && (um == 0 || !nearUnknownCell(x, y)) && sight(x, y)) {
         found = true;
         best = dist[c];
         goal = c;
@@ -520,6 +561,7 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
     distanceMap(grid, robot, params_.free_below, dist_clear_, params_.clearance_cells);
     blockedCells(grid, params_.free_below, params_.clearance_cells, blocked_);
   }
+  const int margin = clear_goal ? params_.goal_unknown_margin_cells : 0;
   frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells,
                 params_.min_unknown_depth_cells);
   for (const unsigned c : dead_) {
@@ -605,14 +647,27 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
       // a pu franchir une porte plus étroite que le dégagement, qui l'isole
       // alors du reste. La cible n'est morte que si aucune case dégagée
       // atteignable ne la voit, quelle que soit la place du robot.
-      if (!clearGoal(grid, dist_clear_, params_.free_below, target, params_.goal_range_cells,
-                     goal)) {
-        goal_clear_path = false;
-        if (!clearGoal(grid, dist_, params_.free_below, target, params_.goal_range_cells, goal,
-                       &blocked_)) {
-          markDead(target);
-          continue;
+      // la marge à l'inconnu est une préférence : sans but qui la respecte,
+      // un but sans marge plutôt qu'une cible morte (l'inconnu autour recule
+      // quand le robot approche ; une cible morte l'est pour toujours)
+      bool found = false;
+      for (const int m : {margin, 0}) {
+        if (clearGoal(grid, dist_clear_, params_.free_below, target, params_.goal_range_cells,
+                      goal, nullptr, m)) {
+          goal_clear_path = true;
+          found = true;
+        } else if (clearGoal(grid, dist_, params_.free_below, target, params_.goal_range_cells,
+                             goal, &blocked_, m)) {
+          goal_clear_path = false;
+          found = true;
         }
+        if (found || m == 0) {
+          break;
+        }
+      }
+      if (!found) {
+        markDead(target);
+        continue;
       }
       if (goal == robot) {
         markDead(target);

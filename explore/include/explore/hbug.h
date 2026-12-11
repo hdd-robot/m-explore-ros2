@@ -112,6 +112,12 @@ struct Params {
   // such cell, the target is dead. 0: the clearance also decides which
   // frontier cells exist (a frontier in a corner is never a target).
   int goal_range_cells = 0;
+  // With goal_range_cells > 0: the goal also keeps this many cells (and
+  // more) away from unknown cells when it can. Nav2's NavFn often fails to
+  // extract the path to a goal next to the unknown ("a legal potential was
+  // found"). A target seen only from cells near the unknown keeps a goal
+  // without margin: it is not dead. 0: no margin.
+  int goal_unknown_margin_cells = 0;
 };
 
 enum class Status { MOVE, DONE };
@@ -165,6 +171,10 @@ public:
   static void blockedCells(const Grid& grid, uint8_t free_below, int clearance_cells,
                            std::vector<uint8_t>& blocked);
 
+  /** Cells closer than ``margin_cells`` to an unknown cell set to 1 in
+   *  ``mask`` (others untouched). */
+  static void nearUnknown(const Grid& grid, int margin_cells, std::vector<uint8_t>& mask);
+
   /** From ``from``, go back along a shortest path to the source of ``dist``
    *  (steepest descent, neighbours in a fixed order, no corner cutting) for
    *  at least ``length`` cells, or until the source. */
@@ -174,10 +184,11 @@ public:
   /** The cell with the smallest finite ``dist`` closer than ``range`` cells
    *  to ``target``, from which ``target`` is in line of sight (every cell
    *  strictly between them known and free) and, if ``blocked`` is given,
-   *  not blocked in it; false if there is none. */
+   *  not blocked in it, and with no unknown cell closer than
+   *  ``unknown_margin`` cells; false if there is none. */
   static bool clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
                         unsigned target, int range, unsigned& goal,
-                        const std::vector<uint8_t>* blocked = nullptr);
+                        const std::vector<uint8_t>* blocked = nullptr, int unknown_margin = 0);
 
   struct FrontierCell {
     unsigned approach;
