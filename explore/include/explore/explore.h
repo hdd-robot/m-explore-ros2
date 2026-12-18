@@ -110,7 +110,12 @@ private:
    * new cell indices
    */
   void remapHBug(const nav2_costmap_2d::Costmap2D& costmap);
-  bool hbugTargetCell(unsigned& cell);
+  /**
+   * @brief  the target of the last decision is marked dead (only if it is
+   * still unknown, if asked), in the current geometry of the map
+   * @return true if it was marked
+   */
+  bool markHBugTargetDead(bool only_if_unknown);
 
   NavigationGoalHandle::SharedPtr navigation_goal_handle_;
   // void
