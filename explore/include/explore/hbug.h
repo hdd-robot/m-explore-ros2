@@ -129,6 +129,12 @@ struct Decision {
   unsigned goal = 0;        // where to drive: approach, pulled back if asked
   double g = 0.0;           // path length to approach, in cells
   bool from_incons = false;
+  // targets killed during this decision, by cause (each kill also kills the
+  // frontier cells closer than dead_radius_cells)
+  int dead_next_to_robot = 0;  // approach cell = robot cell, still unknown
+  int dead_no_clear_goal = 0;  // no clear cell in goal range sees it
+  int dead_goal_at_robot = 0;  // the clear goal is the robot cell
+  int deadCount() const { return dead_next_to_robot + dead_no_clear_goal + dead_goal_at_robot; }
 };
 
 class HBug
@@ -140,7 +146,9 @@ public:
   void reset();
 
   /** One decision, robot at cell index ``robot`` (taken as the start at
-   *  the first decision after reset). */
+   *  the first decision after reset). A deferred cell stays in INCONS while
+   *  it is unknown and not dead, even when it is not a reachable frontier
+   *  cell for a while (a door seen occupied for one map update). */
   Decision decide(const Grid& grid, unsigned robot);
 
   /** A frontier cell the robot reached without seeing it, or could not
@@ -162,9 +170,11 @@ public:
 
   /** Shortest path lengths (cells, 8-connected, no corner cutting) from
    *  ``source`` through passable cells (free, and clear of obstacles by
-   *  ``clearance_cells``, see Params); infinity elsewhere. */
+   *  ``clearance_cells``, see Params); infinity elsewhere. ``blocked``, if
+   *  given, is blockedCells() for this clearance, computed by the caller. */
   static void distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
-                          std::vector<double>& dist, int clearance_cells = 0);
+                          std::vector<double>& dist, int clearance_cells = 0,
+                          const std::vector<uint8_t>* blocked = nullptr);
 
   /** Cells closer than ``clearance_cells`` to an obstacle (cost at least
    *  ``free_below``, unknown excepted) set to 1, others to 0. */
@@ -183,7 +193,8 @@ public:
 
   /** The cell with the smallest finite ``dist`` closer than ``range`` cells
    *  to ``target``, from which ``target`` is in line of sight (every cell
-   *  strictly between them known and free) and, if ``blocked`` is given,
+   *  strictly between them known and free, and no diagonal step between two
+   *  obstacle cells touching by a corner) and, if ``blocked`` is given,
    *  not blocked in it, and with no unknown cell closer than
    *  ``unknown_margin`` cells; false if there is none. */
   static bool clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t free_below,
@@ -216,6 +227,7 @@ private:
   std::vector<double> dist_;
   std::vector<double> dist_clear_;  // with clearance, when goal_range_cells > 0
   std::vector<uint8_t> blocked_;    // cells too close to an obstacle, idem
+  std::vector<uint8_t> dead_mask_;  // dead cells and dead zones
   std::unordered_map<unsigned, FrontierCell> front_;
 };
 

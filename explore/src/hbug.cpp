@@ -168,7 +168,7 @@ void HBug::blockedCells(const Grid& grid, uint8_t free_below, int clearance_cell
 
 void HBug::nearUnknown(const Grid& grid, int margin_cells, std::vector<uint8_t>& mask)
 {
-  // disque de rayon margin_cells autour de chaque case inconnue
+  // a disc of radius margin_cells stamped around each unknown cell
   const int w = grid.width, hgt = grid.height, m = margin_cells;
   std::vector<std::pair<int, int>> disc;
   for (int dy = -m; dy <= m; ++dy) {
@@ -194,17 +194,19 @@ void HBug::nearUnknown(const Grid& grid, int margin_cells, std::vector<uint8_t>&
 }
 
 void HBug::distanceMap(const Grid& grid, unsigned source, uint8_t free_below,
-                       std::vector<double>& dist, int clearance_cells)
+                       std::vector<double>& dist, int clearance_cells,
+                       const std::vector<uint8_t>* blocked_in)
 {
   const int w = grid.width, hgt = grid.height;
   const size_t n = static_cast<size_t>(w) * hgt;
   dist.assign(n, INF);
   const int sx = source % w, sy = source / w;
   const int c = clearance_cells;
-  std::vector<uint8_t> blocked;
-  if (c > 0) {
-    blockedCells(grid, free_below, c, blocked);
+  std::vector<uint8_t> own;
+  if (c > 0 && !blocked_in) {
+    blockedCells(grid, free_below, c, own);
   }
+  const std::vector<uint8_t>& blocked = blocked_in ? *blocked_in : own;
   auto free = [&](int x, int y) {
     if (x < 0 || y < 0 || x >= w || y >= hgt || grid.cost[y * w + x] >= free_below) {
       return false;
@@ -363,9 +365,9 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
     }
   }
   if (min_unknown_depth_cells > 0) {
-    // profondeur de chaque case inconnue : pas (8-connexes) depuis la case
-    // connue la plus proche, comptée jusqu'à min_unknown_depth_cells ; -1 =
-    // au-delà (ou une zone sans aucune case connue)
+    // depth of each unknown cell: steps (8-connected) from the nearest known
+    // cell, counted up to min_unknown_depth_cells; -1 = beyond (or a region
+    // with no known cell at all)
     const int dmax = min_unknown_depth_cells;
     std::vector<int> depth(n, -1);
     std::vector<unsigned> layer, next;
@@ -395,8 +397,8 @@ void HBug::frontierCells(const Grid& grid, const std::vector<double>& dist, int 
       }
       layer.swap(next);
     }
-    // une zone est épaisse si l'une de ses cases n'a pas été atteinte
-    // (profondeur >= dmax) ; verdict par zone : 0 non vue, 1 mince, 2 épaisse
+    // a region is thick if one of its cells was not reached (depth >= dmax);
+    // verdict per region: 0 not visited, 1 thin, 2 thick
     std::vector<uint8_t> region(n, 0);
     std::vector<unsigned> seen;
     for (unsigned i = 0; i < n; ++i) {
@@ -488,7 +490,7 @@ bool HBug::clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t 
                      const std::vector<uint8_t>* blocked, int unknown_margin)
 {
   const int w = grid.width, hgt = grid.height;
-  // une case inconnue à moins de unknown_margin cases de (x0, y0)
+  // an unknown cell closer than unknown_margin cells to (x0, y0)
   const int um = unknown_margin;
   auto nearUnknownCell = [&](int x0, int y0) {
     for (int dy = -um; dy <= um; ++dy) {
@@ -503,19 +505,28 @@ bool HBug::clearGoal(const Grid& grid, const std::vector<double>& dist, uint8_t 
     return false;
   };
   const int tx = target % w, ty = target / w;
-  // ligne de vue : Bresenham de la case candidate à la cible, toutes les cases
-  // strictement entre les deux connues et libres
+  auto obstacle = [&](int x, int y) {
+    const uint8_t c = grid.cost[y * w + x];
+    return c != UNKNOWN && c >= free_below;
+  };
+  // line of sight: Bresenham from the candidate cell to the target, every
+  // cell strictly between them known and free; a diagonal step does not pass
+  // between two obstacle cells touching by a corner
   auto sight = [&](int x0, int y0) {
     int dx = std::abs(tx - x0), dy = -std::abs(ty - y0);
     const int sx = x0 < tx ? 1 : -1, sy = y0 < ty ? 1 : -1;
     int err = dx + dy, x = x0, y = y0;
     while (true) {
       const int e2 = 2 * err;
-      if (e2 >= dy) {
+      const bool step_x = e2 >= dy, step_y = e2 <= dx;
+      if (step_x && step_y && obstacle(x + sx, y) && obstacle(x, y + sy)) {
+        return false;
+      }
+      if (step_x) {
         err += dy;
         x += sx;
       }
-      if (e2 <= dx) {
+      if (step_y) {
         err += dx;
         y += sy;
       }
@@ -555,45 +566,66 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
     started_ = true;
     start_ = robot;
   }
+  const int w = grid.width;
+  const size_t n = static_cast<size_t>(w) * grid.height;
   const bool clear_goal = params_.goal_range_cells > 0 && params_.clearance_cells > 0;
-  distanceMap(grid, robot, params_.free_below, dist_, clear_goal ? 0 : params_.clearance_cells);
   if (clear_goal) {
-    distanceMap(grid, robot, params_.free_below, dist_clear_, params_.clearance_cells);
+    // computed once, for the clear distance map and for clearGoal
     blockedCells(grid, params_.free_below, params_.clearance_cells, blocked_);
+    distanceMap(grid, robot, params_.free_below, dist_, 0);
+    distanceMap(grid, robot, params_.free_below, dist_clear_, params_.clearance_cells,
+                &blocked_);
+  } else {
+    distanceMap(grid, robot, params_.free_below, dist_, params_.clearance_cells);
   }
   const int margin = clear_goal ? params_.goal_unknown_margin_cells : 0;
   frontierCells(grid, dist_, params_.min_frontier_cells, front_, params_.min_unknown_cells,
                 params_.min_unknown_depth_cells);
-  for (const unsigned c : dead_) {
-    front_.erase(c);
-  }
-  if (!dead_zones_.empty()) {
-    const int w = grid.width;
-    const long r2 = static_cast<long>(params_.dead_radius_cells) * params_.dead_radius_cells;
-    for (auto it = front_.begin(); it != front_.end();) {
-      const int x = it->first % w, y = it->first / w;
-      bool dead = false;
-      for (const unsigned z : dead_zones_) {
-        const long dx = x - static_cast<int>(z % w), dy = y - static_cast<int>(z / w);
-        if (dx * dx + dy * dy < r2) {
-          dead = true;
-          break;
-        }
+
+  // dead zones as a mask: one disc per zone, then one lookup per cell
+  const int r = params_.dead_radius_cells;
+  std::vector<std::pair<int, int>> disc;
+  for (int dy = -r; dy <= r && r > 0; ++dy) {
+    for (int dx = -r; dx <= r; ++dx) {
+      if (dx * dx + dy * dy < r * r) {
+        disc.emplace_back(dx, dy);
       }
-      it = dead ? front_.erase(it) : std::next(it);
     }
   }
-  // seen cells leave the lists; new frontier cells enter OPEN
-  for (auto it = incons_.begin(); it != incons_.end();) {
-    it = front_.count(*it) ? std::next(it) : incons_.erase(it);
+  dead_mask_.assign(n, 0);
+  auto stamp = [&](unsigned z) {
+    const int zx = z % w, zy = z / w;
+    for (const auto& [dx, dy] : disc) {
+      const int x = zx + dx, y = zy + dy;
+      if (x >= 0 && y >= 0 && x < w && y < grid.height) {
+        dead_mask_[y * w + x] = 1;
+      }
+    }
+  };
+  for (const unsigned z : dead_zones_) {
+    stamp(z);
   }
+  for (const unsigned c : dead_) {
+    if (c < n) {
+      dead_mask_[c] = 1;
+    }
+  }
+  for (auto it = front_.begin(); it != front_.end();) {
+    it = dead_mask_[it->first] ? front_.erase(it) : std::next(it);
+  }
+  // seen or dead cells leave INCONS; a deferred cell that is still unknown
+  // stays there, even if it is not a reachable frontier cell right now
+  for (auto it = incons_.begin(); it != incons_.end();) {
+    const bool keep = *it < n && grid.cost[*it] == UNKNOWN && !dead_mask_[*it];
+    it = keep ? std::next(it) : incons_.erase(it);
+  }
+  // new frontier cells enter OPEN
   open_.clear();
   for (const auto& kv : front_) {
     if (!incons_.count(kv.first)) {
       open_.insert(kv.first);
     }
   }
-  const int w = grid.width;
   auto vec = [w](unsigned from, unsigned to) {
     return std::make_pair(static_cast<double>(static_cast<int>(to % w) - static_cast<int>(from % w)),
                           static_cast<double>(static_cast<int>(to / w) - static_cast<int>(from / w)));
@@ -611,21 +643,37 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
   }
 
   Decision d;
+  // a target killed here: its dead zone applies at once, not at the next
+  // decision, so that the frontier cells around it are not tried one by one
+  auto kill = [&](unsigned target, int& cause) {
+    ++cause;
+    markDead(target);
+    dead_mask_[target] = 1;
+    if (r > 0) {
+      stamp(target);
+      for (auto* s : {&open_, &incons_}) {
+        for (auto it = s->begin(); it != s->end();) {
+          it = dead_mask_[*it] ? s->erase(it) : std::next(it);
+        }
+      }
+    }
+  };
   while (true) {
     const bool from_incons = open_.empty();
     const auto& pool = from_incons ? incons_ : open_;
-    if (pool.empty()) {
-      d.status = Status::DONE;
-      return d;
-    }
     // smallest key (h, g, row, col), rows counted from the top of the map as
-    // in the Python prototype, so that ties are broken the same way
+    // in the Python prototype, so that ties are broken the same way; only
+    // the reachable frontier cells (INCONS may hold others)
     bool first = true;
     std::tuple<double, double, int, int> best;
     unsigned target = 0;
     for (const unsigned c : pool) {
+      const auto f = front_.find(c);
+      if (f == front_.end()) {
+        continue;
+      }
       const std::tuple<double, double, int, int> key{
-          h(grid, c), front_[c].g, grid.height - 1 - static_cast<int>(c / w),
+          h(grid, c), f->second.g, grid.height - 1 - static_cast<int>(c / w),
           static_cast<int>(c % w)};
       if (first || key < best) {
         best = key;
@@ -633,23 +681,27 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
         first = false;
       }
     }
-    const FrontierCell& fc = front_[target];
+    if (first) {
+      d.status = Status::DONE;
+      return d;
+    }
+    const FrontierCell& fc = front_.at(target);
     if (fc.approach == robot) {
       // a frontier cell next to the robot that the sensor cannot see
-      markDead(target);
+      kill(target, d.dead_next_to_robot);
       continue;
     }
     unsigned goal = fc.approach;
     bool goal_clear_path = true;
     if (clear_goal) {
-      // une case dégagée d'où la cible se voit, atteinte par des cases
-      // dégagées ; sinon une case dégagée atteinte sans dégagement : le robot
-      // a pu franchir une porte plus étroite que le dégagement, qui l'isole
-      // alors du reste. La cible n'est morte que si aucune case dégagée
-      // atteignable ne la voit, quelle que soit la place du robot.
-      // la marge à l'inconnu est une préférence : sans but qui la respecte,
-      // un but sans marge plutôt qu'une cible morte (l'inconnu autour recule
-      // quand le robot approche ; une cible morte l'est pour toujours)
+      // a clear cell that sees the target, reached through clear cells;
+      // otherwise a clear cell reached without clearance: the robot may have
+      // gone through a door narrower than the clearance, which then cuts it
+      // off from the rest. The target is dead only if no reachable clear
+      // cell sees it, wherever the robot is.
+      // The margin to the unknown is a preference: with no goal that keeps
+      // it, a goal without margin rather than a dead target (the unknown
+      // recedes as the robot comes closer; a dead target is dead for good).
       bool found = false;
       for (const int m : {margin, 0}) {
         if (clearGoal(grid, dist_clear_, params_.free_below, target, params_.goal_range_cells,
@@ -666,11 +718,11 @@ Decision HBug::decide(const Grid& grid, unsigned robot)
         }
       }
       if (!found) {
-        markDead(target);
+        kill(target, d.dead_no_clear_goal);
         continue;
       }
       if (goal == robot) {
-        markDead(target);
+        kill(target, d.dead_goal_at_robot);
         continue;
       }
     }

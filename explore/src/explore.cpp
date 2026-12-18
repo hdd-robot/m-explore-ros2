@@ -108,7 +108,11 @@ Explore::Explore()
     hbug::Params hp;
     std::string task;
     this->get_parameter("hbug_task", task);
-    hp.heading_task = task != "full";
+    if (task != "heading" && task != "full") {
+      RCLCPP_ERROR(logger_, "Unknown hbug_task '%s', using heading", task.c_str());
+      task = "heading";
+    }
+    hp.heading_task = task == "heading";
     this->get_parameter("hbug_heading", hp.heading_deg);
     this->get_parameter("hbug_side_angle", hp.side_angle_deg);
     this->get_parameter("hbug_cone", hp.cone_deg);
@@ -413,14 +417,22 @@ void Explore::makePlan()
   move_base_client_->async_send_goal(goal, send_goal_options);
 }
 
-bool Explore::hbugTargetCell(unsigned& cell)
+bool Explore::markHBugTargetDead(bool only_if_unknown)
 {
   nav2_costmap_2d::Costmap2D* cm = costmap_client_.getCostmap();
+  std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(cm->getMutex()));
+  // HBug's lists are in the geometry of the last decision: bring them to the
+  // current one before computing the index of the target in it
+  remapHBug(*cm);
   unsigned mx, my;
   if (!cm->worldToMap(hbug_target_.x, hbug_target_.y, mx, my)) {
     return false;
   }
-  cell = cm->getIndex(mx, my);
+  const unsigned cell = cm->getIndex(mx, my);
+  if (only_if_unknown && cm->getCharMap()[cell] != nav2_costmap_2d::NO_INFORMATION) {
+    return false;
+  }
+  hbug_->markDead(cell);
   return true;
 }
 
@@ -446,7 +458,7 @@ void Explore::remapHBug(const nav2_costmap_2d::Costmap2D& costmap)
       out = costmap.getIndex(mx, my);
       return true;
     });
-    RCLCPP_DEBUG(logger_, "HBug: map resized to %u x %u, lists remapped", sx, sy);
+    RCLCPP_INFO(logger_, "HBug: map resized to %u x %u, lists remapped", sx, sy);
   }
   hbug_size_x_ = sx;
   hbug_size_y_ = sy;
@@ -533,6 +545,15 @@ void Explore::makePlanHBug()
               hbug_->open().size(), hbug_->incons().size(), hbug_->dead().size(),
               d.from_incons ? ", target from INCONS" : "");
 
+  if (d.deadCount() > 0) {
+    // each of them also kills the frontier cells within hbug_dead_radius
+    RCLCPP_INFO(logger_,
+                "HBug: %d target(s) killed in the decision: %d next to the robot, "
+                "%d without clear goal, %d with the goal at the robot",
+                d.deadCount(), d.dead_next_to_robot, d.dead_no_clear_goal,
+                d.dead_goal_at_robot);
+  }
+
   if (d.status == hbug::Status::DONE) {
     RCLCPP_WARN(logger_, "HBug: OPEN and INCONS empty, stopping.");
     auto status_msg = explore_lite_msgs::msg::ExploreStatus();
@@ -552,10 +573,8 @@ void Explore::makePlanHBug()
   }
   if (goal_active_ && (this->now() - last_progress_ > tf2::durationFromSec(progress_timeout_)) &&
       !resuming_) {
-    unsigned cell;
-    if (hbugTargetCell(cell)) {
+    if (markHBugTargetDead(false)) {
       RCLCPP_INFO(logger_, "HBug: no progress, target marked dead");
-      hbug_->markDead(cell);
     }
     last_progress_ = this->now();
     makePlanHBug();
@@ -716,25 +735,20 @@ void Explore::reachedGoal(const NavigationGoalHandle::WrappedResult& result,
 
   goal_active_ = false;
   if (strategy_ == "hbug") {
-    unsigned cell;
     switch (result.code) {
       case rclcpp_action::ResultCode::SUCCEEDED:
         // next to the target: if it is still unknown, the sensor cannot see
         // it (a corner hidden by the obstacle the robot touches): dead
-        if (hbug_has_target_ && hbugTargetCell(cell) &&
-            costmap_client_.getCostmap()->getCharMap()[cell] ==
-                nav2_costmap_2d::NO_INFORMATION) {
+        if (hbug_has_target_ && markHBugTargetDead(true)) {
           RCLCPP_INFO(logger_, "HBug: target reached but not seen, marked dead");
-          hbug_->markDead(cell);
         }
         last_progress_ = this->now();
         prev_distance_ = 0;
         break;
       case rclcpp_action::ResultCode::ABORTED:
         // Nav2 could not reach the target: dead, as explore_lite blacklists
-        if (hbug_has_target_ && hbugTargetCell(cell)) {
+        if (hbug_has_target_ && markHBugTargetDead(false)) {
           RCLCPP_INFO(logger_, "HBug: goal aborted, target marked dead");
-          hbug_->markDead(cell);
         }
         break;
       case rclcpp_action::ResultCode::CANCELED:

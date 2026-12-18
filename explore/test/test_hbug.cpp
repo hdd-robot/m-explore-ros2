@@ -5,6 +5,7 @@
 #include <cmath>
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <set>
 #include <utility>
 #include <vector>
@@ -493,4 +494,131 @@ TEST(HBugMinUnknownDepth, TheDepthMustBeReachedSomewhereInTheRegion)
   // more than that removes it too
   EXPECT_TRUE(frontier(m, 0, 3).count({10, 23}));
   EXPECT_FALSE(frontier(m, 0, 5).count({10, 23}));
+}
+
+TEST(HBugDeadRadius, TheRadiusAppliesInTheDecisionThatKills)
+{
+  const Map m = cross();
+  for (int radius : {0, 3}) {
+    hbug::Params p;
+    p.heading_deg = 0.0;   // east: the end of the corridor first
+    p.side_angle_deg = 45.0;
+    p.dead_radius_cells = radius;
+    hbug::HBug hb(p);
+    // the robot touches the end of the corridor: the cell in front of it has
+    // the robot cell as approach, it is killed in the decision
+    const auto d = hb.decide(m.grid(), idx(10, 24));
+    ASSERT_EQ(d.status, hbug::Status::MOVE);
+    EXPECT_EQ(d.dead_next_to_robot, 1);
+    EXPECT_EQ(d.dead_no_clear_goal, 0);
+    EXPECT_EQ(d.dead_goal_at_robot, 0);
+    EXPECT_EQ(d.deadCount(), 1);
+    EXPECT_TRUE(hb.dead().count(idx(10, 25)));
+    if (radius == 0) {
+      EXPECT_EQ(rc(d.target).second, 25) << "without a radius, the next cell of the same end";
+    } else {
+      EXPECT_EQ(rc(d.target).first, 2) << "with a radius, the side branch at once";
+      EXPECT_EQ(hb.dead().size(), 1u) << "the neighbours are not killed one by one";
+      EXPECT_EQ(hb.deadZones().size(), 1u);
+      for (int r = 9; r < 12; ++r) {
+        EXPECT_FALSE(hb.open().count(idx(r, 25)));
+        EXPECT_FALSE(hb.incons().count(idx(r, 25)));
+      }
+    }
+  }
+}
+
+TEST(HBug, ADeferredCellBehindADoorSeenOccupiedStaysInIncons)
+{
+  Map m = cross();
+  auto hb = make(0.0);
+  hb.decide(m.grid(), idx(10, 10));
+  const std::set<unsigned> side = {idx(2, 9), idx(2, 10), idx(2, 11)};
+  ASSERT_EQ(std::set<unsigned>(hb.incons().begin(), hb.incons().end()), side);
+  // the side branch is seen occupied for one map update: its end is not a
+  // reachable frontier any more, but it is still unknown
+  m.rect(5, 6, 9, 12, OCC);
+  auto d = hb.decide(m.grid(), idx(10, 2));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target).second, 25);
+  EXPECT_EQ(std::set<unsigned>(hb.incons().begin(), hb.incons().end()), side);
+  // the branch is free again: from here (2, 11) is less than the side angle
+  // away from the target, as a new cell it would stay in OPEN
+  m.rect(5, 6, 9, 12, FREE);
+  d = hb.decide(m.grid(), idx(10, 2));
+  ASSERT_EQ(d.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(d.target).second, 25);
+  EXPECT_EQ(std::set<unsigned>(hb.incons().begin(), hb.incons().end()), side);
+  for (const unsigned c : side) EXPECT_FALSE(hb.open().count(c));
+  // a seen cell leaves INCONS
+  m.set(2, 9, FREE);
+  hb.decide(m.grid(), idx(10, 2));
+  EXPECT_FALSE(hb.incons().count(idx(2, 9)));
+  EXPECT_TRUE(hb.incons().count(idx(2, 10)));
+}
+
+TEST(HBug, DeferredCellsThatAreNotReachableFrontiersAreNotTargets)
+{
+  Map m = cross();
+  auto hb = make(0.0);
+  hb.decide(m.grid(), idx(10, 10));
+  ASSERT_EQ(hb.incons().size(), 3u);
+  m.rect(5, 6, 9, 12, OCC);                          // the side branch is closed
+  for (int r = 9; r < 12; ++r) m.set(r, 25, OCC);    // the end of the corridor is seen
+  const auto d = hb.decide(m.grid(), idx(10, 10));
+  EXPECT_EQ(d.status, hbug::Status::DONE);
+  EXPECT_EQ(hb.incons().size(), 3u);
+  // the branch opens again: its end is taken from INCONS
+  m.rect(5, 6, 9, 12, FREE);
+  const auto next = hb.decide(m.grid(), idx(10, 10));
+  ASSERT_EQ(next.status, hbug::Status::MOVE);
+  EXPECT_EQ(rc(next.target).first, 2);
+  EXPECT_TRUE(next.from_incons);
+}
+
+TEST(HBugGoalRange, TheLineOfSightDoesNotPassBetweenTwoObstaclesTouchingByACorner)
+{
+  Map m;
+  m.rect(3, 18, 2, 29, FREE);
+  m.set(10, 15, UNK);  // the target
+  // only one candidate: (12, 13), two diagonal steps from the target
+  std::vector<double> dist(H * W, std::numeric_limits<double>::infinity());
+  dist[idx(12, 13)] = 1.0;
+  unsigned goal = 0;
+  ASSERT_TRUE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(10, 15), 5, goal));
+  EXPECT_EQ(goal, idx(12, 13));
+  // one obstacle beside the first diagonal step: the line still passes
+  m.set(12, 14, OCC);
+  EXPECT_TRUE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(10, 15), 5, goal));
+  // two obstacles touching by a corner: it does not
+  m.set(11, 13, OCC);
+  EXPECT_FALSE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(10, 15), 5, goal));
+  // unknown cells are not obstacles
+  m.set(11, 13, UNK);
+  EXPECT_TRUE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(10, 15), 5, goal));
+  // the same beside the last step, onto the target
+  m.set(12, 14, FREE);
+  m.set(11, 13, FREE);
+  m.set(11, 15, OCC);
+  m.set(10, 14, OCC);
+  EXPECT_FALSE(hbug::HBug::clearGoal(m.grid(), dist, 1, idx(10, 15), 5, goal));
+}
+
+TEST(HBugClearance, DistanceMapWithTheBlockedCellsGivenIsTheSame)
+{
+  const Map m = slotAndDoor();
+  for (int clearance : {1, 2, 3}) {
+    std::vector<double> own, given;
+    std::vector<uint8_t> blocked;
+    hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, own, clearance);
+    hbug::HBug::blockedCells(m.grid(), 1, clearance, blocked);
+    hbug::HBug::distanceMap(m.grid(), idx(10, 10), 1, given, clearance, &blocked);
+    ASSERT_EQ(own.size(), given.size());
+    int finite = 0;
+    for (size_t i = 0; i < own.size(); ++i) {
+      if (std::isfinite(own[i])) ++finite;
+      EXPECT_TRUE(own[i] == given[i]) << "cell " << i << ", clearance " << clearance;
+    }
+    EXPECT_GT(finite, 0);
+  }
 }
